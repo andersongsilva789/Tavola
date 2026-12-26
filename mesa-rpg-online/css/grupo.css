@@ -1,0 +1,200 @@
+/* Visual dos grupos (voz, telas e chat), da tela inicial e das janelas de grupo.
+   Carregado depois de styles.css. */
+:root {
+  --g0: #0f1013;
+  --g1: #17181c;
+  --g2: #1d1f24;
+  --g3: #292c33;
+  --linha: rgba(255, 255, 255, 0.07);
+  --suave: #a3a8b3;
+}
+
+.ico {
+  width: 18px; height: 18px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+[data-ico] { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+[data-ico].hidden { display: none; }
+button:focus-visible, input:focus-visible { outline: 2px solid #8b95ff; outline-offset: 2px; }
+
+/* Toda janela abre acima da tela inicial (que fica na camada 120) */
+.modal { z-index: 150; }
+
+/* ===== JANELAS DE GRUPO, CANAL, SENHA E PERFIL ===== */
+.jan { background: rgba(8, 9, 11, 0.74); }
+.jan .modal-content {
+  background: var(--g2); border: 1px solid var(--linha); border-radius: 16px;
+  padding: 24px; gap: 18px; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55); overflow-y: auto;
+}
+.jan-topo { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.jan-topo h2 { margin: 0; font-size: 1.3rem; line-height: 1.2; }
+.jan-topo p { margin: 5px 0 0; font-size: 0.88rem; line-height: 1.45; color: var(--suave); }
+.jan-x { margin: -4px -6px 0 0; width: 34px; height: 34px; padding: 0; flex: none; background: transparent; color: var(--suave); border-radius: 8px; }
+.jan-x:hover { background: var(--g3); color: #fff; }
+.jan .action-form { gap: 16px; }
+.jan .action-form.hidden { display: none; }
+.jan label:not(.chk) { gap: 6px; font-size: 0.85rem; font-weight: 600; color: #dfe2e8; }
+.jan input:not([type="checkbox"]) {
+  width: 100%; padding: 11px 13px; font-size: 0.95rem;
+  background: var(--g0); border: 1px solid var(--linha); border-radius: 9px;
+}
+.jan input::placeholder { color: #7d828d; }
+.jan .principal { width: 100%; padding: 12px; font-size: 0.95rem; border-radius: 9px; background: var(--primary); }
+
+.abas { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: var(--g0); border-radius: 11px; }
+.abas button { padding: 9px; background: transparent; color: var(--suave); border-radius: 8px; }
+.abas button[aria-selected="true"] { background: var(--g3); color: #fff; }
+
+.grp-identidade { display: flex; align-items: center; gap: 14px; }
+.grp-identidade label { flex: 1; min-width: 0; }
+.grp-previa {
+  width: 68px; height: 68px; flex: none; border-radius: 20px; background: var(--primary);
+  display: flex; align-items: center; justify-content: center; font-size: 2rem;
+}
+.grp-icones { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; }
+.grp-icones button { padding: 0; aspect-ratio: 1; font-size: 1.25rem; background: var(--g0); border: 2px solid transparent; border-radius: 10px; }
+.grp-icones button:hover { background: var(--g3); }
+.grp-icones button.ativo { border-color: var(--primary); background: var(--g3); }
+.grp-rotulo { font-size: 0.85rem; font-weight: 600; margin-bottom: 6px; }
+
+/* ===== TELA INICIAL ===== */
+.launcher-overlay { background: var(--g0); }
+.launcher-container { width: min(1080px, 100%); gap: 26px; }
+.launcher-brand h1 { font-size: 1.7rem; }
+.launcher-profile-card { justify-content: flex-start; background: transparent; border: none; padding: 0; }
+.launcher-cards { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); grid-template-rows: auto auto; }
+.launcher-card { background: var(--g1); border-color: var(--linha); border-radius: 18px; padding: 24px; box-shadow: none; }
+.launcher-card:hover { transform: none; border-color: rgba(255, 255, 255, 0.16); }
+.launcher-card h2 { font-size: 1.15rem; }
+.launcher-card p { font-size: 0.9rem; color: var(--suave); }
+.launcher-card-discord { grid-row: 1 / 3; background: #232a63; border-color: transparent; gap: 16px; padding: 30px; }
+.launcher-card-discord:hover { border-color: transparent; }
+.launcher-card-discord h2 { font-size: 1.75rem; line-height: 1.15; }
+.launcher-card-discord p { color: #cdd2f5; font-size: 0.95rem; max-width: 56ch; }
+.ln-groups-box { background: rgba(9, 11, 34, 0.42); border: none; border-radius: 14px; padding: 14px; flex: 1; }
+.ln-groups-topo { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.ln-groups-topo button { background: #fff; color: #1c2150; padding: 9px 14px; font-size: 0.88rem; border-radius: 9px; }
+.ln-groups-list { max-height: 214px; gap: 7px; }
+.ln-groups-empty { padding: 26px 12px; font-size: 0.9rem; color: #cdd2f5; }
+.ln-group-open-btn { padding: 10px 12px; background: rgba(255, 255, 255, 0.07); border-color: transparent; border-radius: 10px; }
+.ln-group-open-btn:hover { background: rgba(255, 255, 255, 0.13); border-color: transparent; }
+.ln-group-ico { font-size: 1.4rem; }
+.ln-group-info strong { font-size: 0.95rem; }
+.ln-group-info small { font-size: 0.78rem; color: #cdd2f5; }
+.ln-join-group-row { gap: 8px; }
+.ln-join-group-row input { padding: 10px 12px; font-size: 0.88rem; background: rgba(9, 11, 34, 0.42); border-color: transparent; }
+.ln-join-group-row input::placeholder { color: #aab1e4; }
+.ln-join-group-row button { padding: 10px 14px; font-size: 0.88rem; background: rgba(255, 255, 255, 0.16); }
+.ln-card-cta { padding: 11px 14px; border-radius: 9px; }
+.launcher-card:not(.launcher-card-discord) .ln-card-cta { background: var(--g3); }
+.launcher-footer { border-color: var(--linha); }
+
+/* ===== TELA DO GRUPO ===== */
+.discord-shell { background: var(--g1); }
+.dc-rail { background: var(--g0); border: none; padding: 12px 8px; }
+.dc-group-pill { width: 46px; height: 46px; background: var(--g2); border: none; border-radius: 16px; position: relative; }
+.dc-group-pill:hover { background: var(--g3); border-radius: 14px; }
+.dc-group-pill.ativo { background: var(--primary); border-radius: 14px; }
+.dc-group-add { color: var(--suave); }
+.dc-casa { color: var(--suave); }
+.dc-rail-sep { width: 28px; height: 2px; border-radius: 2px; background: var(--g3); flex: none; }
+
+.dc-sidebar, .dc-chat-col { background: var(--g2); border: none; }
+.dc-group-header, .dc-chat-header, .dc-stage-topbar { min-height: 60px; padding: 10px 16px; background: transparent; border-color: var(--linha); }
+.dc-group-title { font-size: 1rem; }
+.dc-group-header button { padding: 8px 10px; background: var(--g3); white-space: nowrap; }
+/* No cabeçalho o convite é só o ícone, para o nome do grupo caber */
+.dc-group-header #dc-btn-copy-invite:not(.com-aviso) span { display: none; }
+.dc-channels-scroll { padding: 14px 10px; }
+.dc-cat-header { font-size: 0.8rem; font-weight: 600; letter-spacing: 0; padding: 4px 8px; }
+.dc-cat-add { display: inline-flex; padding: 3px; }
+.dc-cat-add .ico { width: 16px; height: 16px; }
+.dc-channel-item { padding: 2px 6px; border-radius: 8px; }
+.dc-channel-item.ativo { background: var(--g3); }
+.dc-channel-btn { font-size: 0.92rem; padding: 6px 4px; gap: 9px; color: #c3c7d0; }
+.dc-ch-hash { display: inline-flex; width: 18px; justify-content: center; font-size: 1.05rem; }
+.dc-ch-del { display: inline-flex; padding: 4px; opacity: 0; }
+.dc-ch-del .ico { width: 15px; height: 15px; }
+.dc-channel-item:hover .dc-ch-del, .dc-ch-del:focus-visible { opacity: 1; }
+.dc-voice-members { padding-left: 12px; }
+.dc-voice-member { background: transparent; border-color: transparent; padding: 5px 8px; }
+.dc-voice-member:hover { background: rgba(255, 255, 255, 0.04); }
+.dc-voice-member.falando { border-color: transparent; box-shadow: none; }
+.dc-voice-member.falando .avatar { box-shadow: 0 0 0 2px var(--g2), 0 0 0 4px #23a559; }
+.dc-vm-top { font-size: 0.86rem; gap: 8px; }
+.dc-vm-top .ico, .dc-stage-meta .ico { width: 15px; height: 15px; color: var(--suave); }
+.dc-vm-avatar { width: 26px; height: 26px; }
+
+.dc-audio-slot { margin-top: auto; padding-top: 14px; }
+.dc-audio-slot .audio-block { background: var(--g1); border: none; border-radius: 12px; padding: 12px; }
+.dc-audio-slot .audio-block strong { font-size: 0.86rem; }
+.dc-audio-slot .audio-block .btn-xs { background: var(--g3); }
+/* Controles numa linha e volume na outra: na barra estreita eles se sobrepunham */
+.dc-audio-slot .audio-block > .row.between:has(.audio-vol-wrap) { flex-direction: column; align-items: stretch; gap: 8px; }
+.dc-audio-slot #audio-gm-controls button { flex: 1; }
+.dc-audio-slot .audio-vol-slider { flex: 1; min-width: 0; width: auto; }
+.dc-audio-slot .audio-status-pill { display: none; }
+
+.dc-profile-footer { background: var(--g1); border: none; padding: 12px; gap: 10px; }
+.dc-footer-name { font-size: 0.9rem; }
+.dc-footer-sub { font-size: 0.76rem; }
+.dc-footer-actions { gap: 6px; }
+.dc-footer-actions button { height: 36px; border-radius: 9px; }
+.dc-footer-actions .btn-sec { background: var(--g3); }
+#dc-btn-leave-voice:disabled { background: var(--g3); }
+
+.dc-stage { background: var(--g1); }
+.dc-stage-topbar > strong { font-size: 0.98rem; display: inline-flex; align-items: center; gap: 9px; white-space: nowrap; }
+.dc-stage-topbar button { padding: 9px 13px; font-size: 0.84rem; border-radius: 9px; }
+.dc-stage-topbar .btn-sec { background: var(--g3); }
+#dc-stage-btn-screenshare.btn-amber { background: var(--primary); }
+.dc-stage-hero { background: var(--g1); }
+.dc-stage-placeholder { border: none; background: transparent; max-width: 520px; padding: 20px; }
+.dc-stage-placeholder h3 { font-size: 1.55rem; line-height: 1.2; margin-bottom: 10px; }
+.dc-stage-placeholder p { font-size: 0.95rem; color: var(--suave); }
+.dc-vazio-acoes { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 22px; }
+.dc-vazio-acoes button { padding: 12px 18px; font-size: 0.93rem; border-radius: 10px; background: var(--g3); }
+.dc-vazio-acoes .destaque { background: #23a559; }
+.dc-convite {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; text-align: left;
+  margin-top: 34px; padding: 14px 16px; border-radius: 14px; background: var(--g2);
+}
+.dc-convite div > span { display: block; font-size: 0.84rem; color: var(--suave); }
+.dc-convite strong { font-size: 1.25rem; letter-spacing: 0.03em; }
+.dc-convite button { padding: 10px 14px; border-radius: 9px; background: var(--g3); }
+.discord-shell.em-voz .so-fora-da-voz, .discord-shell:not(.em-voz) .so-na-voz { display: none; }
+.discord-shell:not(.em-voz) .dc-stage-members-wrap { display: none; }
+.dc-stage-members-wrap { background: transparent; border-color: var(--linha); padding: 14px 16px; }
+.dc-stage-members-title { display: none; }
+.dc-voice-stage-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 210px)); justify-content: center; }
+.dc-stage-card { background: var(--g2); border-color: transparent; border-radius: 14px; padding: 16px 10px; gap: 8px; }
+.dc-stage-card.falando { box-shadow: none; }
+.dc-stage-meta { flex-wrap: wrap; justify-content: center; }
+
+.dc-chat-header strong { font-size: 1rem; }
+.dc-chat-feed { padding: 16px; gap: 14px; }
+.dc-chat-empty { margin-top: auto; padding: 0; background: transparent; font-size: 0.9rem; line-height: 1.5; color: var(--suave); }
+.dc-chat-empty strong { display: block; font-size: 1.15rem; color: var(--text); margin-bottom: 4px; }
+.dc-msg:not(.sistema) { background: transparent; border: none; padding: 0; }
+.dc-msg-head { font-size: 0.86rem; }
+.dc-msg-body { font-size: 0.93rem; }
+.dc-chat-composer { background: transparent; border: none; padding: 12px 16px 16px; gap: 8px; }
+.dc-chat-composer input { padding: 11px 13px; font-size: 0.92rem; background: var(--g0); border-color: transparent; border-radius: 10px; }
+.dc-chat-composer button { width: 44px; padding: 0; border-radius: 10px; background: var(--primary); }
+
+@media (min-width: 1151px) { .discord-shell { grid-template-columns: 64px 264px minmax(320px, 1fr) 320px; } }
+@media (max-width: 980px) {
+  .launcher-cards { grid-template-columns: minmax(0, 1fr); }
+  .launcher-card-discord { grid-row: auto; }
+}
+@media (hover: none) { .dc-ch-del { opacity: 0.8; } }
+@media (max-width: 768px) {
+  .launcher-overlay { align-items: flex-start; padding: 18px 14px; }
+  .launcher-card, .launcher-card-discord { padding: 18px; }
+  .launcher-card-discord h2 { font-size: 1.35rem; }
+  .ln-join-group-row { grid-template-columns: 1fr 1fr; }
+  .ln-join-group-row button { grid-column: 1 / -1; }
+  .jan { padding: 14px; }
+  .jan .modal-content { padding: 18px; max-height: 94vh; }
+  .dc-stage-placeholder h3 { font-size: 1.25rem; }
+}

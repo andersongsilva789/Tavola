@@ -1,6 +1,6 @@
 # 🐉 Mesa RPG Online P2P — D&D 5e / 2024
 
-**Versão:** `2.3.0` — o que mudou está em [`O-QUE-FOI-FEITO.txt`](O-QUE-FOI-FEITO.txt)
+**Versão:** `2.3.1` — o que mudou está em [`O-QUE-FOI-FEITO.txt`](O-QUE-FOI-FEITO.txt)
 
 Aplicativo modular de mesa virtual (VTT) para D&D 5e / 2024 e **Modo Discord (Grupos, Canais de Texto/Voz, Transmissão de Tela e YouTube Watch Together)** com comunicação **100% P2P (WebRTC / PeerJS)** sem servidor pago, pronto para rodar como **aplicativo desktop portátil no Windows (Electron)** ou diretamente no **navegador**.
 
@@ -53,7 +53,7 @@ npm run build:win
 
 Ao terminar, o executável portátil será gerado em:
 ```text
-dist\Mesa-RPG-Online-P2P-2.3.0-Portatil.exe
+dist\Mesa-RPG-Online-P2P-2.3.1-Portatil.exe
 ```
 
 > **Dica:** Você pode encaminhar **apenas esse arquivo `.exe`** para seus jogadores no Windows — eles **não** precisarão instalar Node.js nem configurar nada, basta dar dois cliques no `.exe`!
@@ -129,7 +129,7 @@ npm test
 ## Estrutura de pastas
 ```text
 ├── README.md                  # Este guia
-├── O-QUE-FOI-FEITO.txt        # Mudanças da versão 2.3.0
+├── O-QUE-FOI-FEITO.txt        # Mudanças da versão 2.3.1
 ├── package.json               # Versão e comandos (start, test, build:win)
 ├── electron/                  # Janela do Windows, captura de tela e ícone
 ├── android/                   # Projeto Android (Capacitor)

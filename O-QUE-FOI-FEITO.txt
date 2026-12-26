@@ -1,10 +1,18 @@
-MESA RPG ONLINE P2P - VERSÃO 2.3.0
+MESA RPG ONLINE P2P - VERSÃO 2.3.1
 O que foi feito (dezembro de 2026)
 
 IMPORTANTE
-- Abra: dist\Mesa-RPG-Online-P2P-2.3.0-Portatil.exe
-- Todos do grupo precisam usar a versão 2.3.0. A versão antiga não conversa direito com a nova.
+- Abra: dist\Mesa-RPG-Online-P2P-2.3.1-Portatil.exe
+- Todos do grupo precisam usar a versão 2.3.0 ou 2.3.1. As anteriores não conversam direito com a nova.
 - Seus perfis, grupos, fichas e mapas salvos continuam no mesmo lugar.
+
+
+NOVIDADES DA 2.3.1
+- Corrigido o botão "Criar grupo": a janela abria escondida atrás da tela inicial. O mesmo acontecia com Editar perfil, PIN e senha do grupo.
+- Janela de criar grupo refeita: ícones para escolher com um clique, Enter confirma e Esc fecha.
+- Tela inicial e tela do grupo com visual novo: botões com ícones, nome do grupo legível e convite sempre à mão.
+- Fora da voz, a tela do grupo mostra o botão "Entrar na voz". Na voz, mostra como transmitir a tela ou abrir o YouTube.
+- Os controles da trilha sonora não ficam mais um em cima do outro.
 
 
 1. DISCORD (GRUPOS, VOZ E TELA)

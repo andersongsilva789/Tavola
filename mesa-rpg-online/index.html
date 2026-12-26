@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Mesa RPG Online P2P — D&D 5e / 2024</title>
   <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/grupo.css" />
   <script src="js/vendor/peerjs.min.js"></script>
 </head>
 <body>
@@ -593,8 +594,10 @@
   <div id="discord-shell" class="discord-shell hidden" role="application" aria-label="Modo Discord — Grupos, Voz e Chat">
     <!-- Coluna 1: Rail de Grupos -->
     <nav class="dc-rail" aria-label="Meus Grupos">
+      <button id="btn-trocar-modo-discord" type="button" class="dc-group-pill dc-casa" data-ico="casa" title="Tela inicial" aria-label="Tela inicial"></button>
+      <div class="dc-rail-sep"></div>
       <div id="dc-groups-rail-list" class="dc-rail-list"></div>
-      <button id="dc-btn-add-group" type="button" class="dc-group-pill dc-group-add" title="Criar ou Entrar em um Grupo">＋</button>
+      <button id="dc-btn-add-group" type="button" class="dc-group-pill dc-group-add" data-ico="mais" title="Criar ou entrar em um grupo" aria-label="Criar ou entrar em um grupo"></button>
     </nav>
 
     <!-- Coluna 2: Sidebar de Canais + Trilha + Rodapé de Perfil -->
@@ -604,22 +607,22 @@
           <div id="dc-group-name" class="dc-group-title">🐉 Meu Grupo</div>
           <div class="dc-group-code-row">
             <span id="dc-conn-dot" class="dc-conn-dot wait" title="Conectando..."></span>
-            <span class="meta-line">Código: <strong id="dc-group-code" class="id-code">RPG-0000</strong></span>
+            <span class="meta-line"><strong id="dc-group-code" class="id-code">RPG-0000</strong></span>
           </div>
         </div>
-        <button id="dc-btn-copy-invite" type="button" class="btn-sec btn-xs" title="Copiar código/link de convite do grupo">🔗 Convite</button>
+        <button id="dc-btn-copy-invite" type="button" class="btn-sec btn-xs" data-ico="convite" title="Copiar o convite do grupo">Convite</button>
       </div>
 
       <div class="dc-channels-scroll">
         <div class="dc-cat-header">
-          <span>CANAIS DE TEXTO</span>
-          <button id="dc-btn-add-text" type="button" class="dc-cat-add" title="Criar canal de texto (apenas Dono)">＋</button>
+          <span>Canais de texto</span>
+          <button id="dc-btn-add-text" type="button" class="dc-cat-add" data-ico="mais" title="Criar canal de texto" aria-label="Criar canal de texto"></button>
         </div>
         <div id="dc-text-channels" class="dc-channel-list"></div>
 
         <div class="dc-cat-header" style="margin-top:12px;">
-          <span>CANAIS DE VOZ</span>
-          <button id="dc-btn-add-voice" type="button" class="dc-cat-add" title="Criar canal de voz (apenas Dono)">＋</button>
+          <span>Canais de voz</span>
+          <button id="dc-btn-add-voice" type="button" class="dc-cat-add" data-ico="mais" title="Criar canal de voz" aria-label="Criar canal de voz"></button>
         </div>
         <div id="dc-voice-channels" class="dc-channel-list"></div>
 
@@ -635,12 +638,12 @@
           </div>
         </div>
         <div class="dc-footer-actions">
-          <button id="dc-btn-screenshare" type="button" class="btn-sec btn-xs" title="Transmitir Tela">🖥️</button>
-          <button id="dc-btn-edit-profile" type="button" class="btn-sec btn-xs" title="Editar / Trocar Perfil Local">✏️</button>
-          <button id="dc-btn-mute" type="button" class="btn-sec btn-xs" disabled title="Mutar microfone">🎙️</button>
-          <button id="dc-btn-deafen" type="button" class="btn-sec btn-xs" disabled title="Desligar o áudio da chamada (e o seu microfone)">🎧</button>
-          <button id="dc-btn-audio-cfg" type="button" class="btn-sec btn-xs" title="Configurações de Áudio (Microfone, Saída e Push-to-Talk)">⚙️</button>
-          <button id="dc-btn-leave-voice" type="button" class="btn-red btn-xs" disabled title="Desconectar do canal de voz">📞</button>
+          <button id="dc-btn-screenshare" type="button" class="btn-sec btn-xs" data-ico="tela" title="Transmitir tela" aria-label="Transmitir tela"></button>
+          <button id="dc-btn-edit-profile" type="button" class="btn-sec btn-xs" data-ico="lapis" title="Editar perfil" aria-label="Editar perfil"></button>
+          <button id="dc-btn-mute" type="button" class="btn-sec btn-xs" disabled data-ico="mic" title="Mutar microfone" aria-label="Microfone"></button>
+          <button id="dc-btn-deafen" type="button" class="btn-sec btn-xs" disabled data-ico="fone" title="Desligar o áudio da chamada (e o seu microfone)" aria-label="Áudio da chamada"></button>
+          <button id="dc-btn-audio-cfg" type="button" class="btn-sec btn-xs" data-ico="ajustes" title="Ajustes de áudio (microfone, saída e segurar para falar)" aria-label="Ajustes de áudio"></button>
+          <button id="dc-btn-leave-voice" type="button" class="btn-red btn-xs" disabled data-ico="sair" title="Sair da voz" aria-label="Sair da voz"></button>
         </div>
       </div>
     </aside>
@@ -648,17 +651,16 @@
     <!-- Área Central Ampla: Palco (Transmissão de Tela + YouTube Parte C) + Grade de Participantes da Voz -->
     <section class="dc-stage">
       <div class="dc-stage-topbar">
-        <strong id="dc-stage-channel-label">🔇 Clique em um Canal de Voz na barra esquerda para entrar</strong>
+        <strong id="dc-stage-channel-label">Fora da voz</strong>
         <div class="row" style="gap:6px;">
           <div id="dc-stage-tabs" class="dc-stage-tabs hidden" role="tablist" aria-label="Alternar palco">
             <button id="dc-tab-stage-screen" type="button" class="btn-amber btn-xs" role="tab">🖥️ Tela</button>
             <button id="dc-tab-stage-youtube" type="button" class="btn-sec btn-xs" role="tab">▶️ YouTube</button>
           </div>
-          <button id="dc-stage-btn-youtube" type="button" class="btn-sec btn-xs" title="Abrir YouTube sincronizado (Watch Together)">▶️ YouTube</button>
-          <button id="dc-stage-btn-screenshare" type="button" class="btn-amber btn-xs" title="Transmitir monitor ou janela neste canal de voz">🖥️ Transmitir Tela</button>
-          <button id="dc-btn-rpg" type="button" class="btn-sec btn-xs" title="Abre a mesa de RPG para o grupo, sem sair da chamada">🎲 Ativar Modo RPG</button>
-          <button id="dc-btn-rpg-encerrar" type="button" class="btn-red btn-xs hidden" title="Desligar o Modo RPG para o grupo inteiro (a mesa fica salva)">⏹ Encerrar RPG</button>
-          <button id="btn-trocar-modo-discord" type="button" class="btn-sec btn-xs" title="Voltar à Tela Inicial">⇄ Tela Inicial</button>
+          <button id="dc-stage-btn-youtube" type="button" class="btn-sec btn-xs" data-ico="video" title="Assistir ao YouTube junto com o canal">YouTube</button>
+          <button id="dc-stage-btn-screenshare" type="button" class="btn-amber btn-xs" data-ico="tela" title="Transmitir um monitor ou uma janela neste canal de voz">Transmitir tela</button>
+          <button id="dc-btn-rpg" type="button" class="btn-sec btn-xs" data-ico="dado" title="Abre a mesa de RPG para o grupo, sem sair da chamada">Ativar Modo RPG</button>
+          <button id="dc-btn-rpg-encerrar" type="button" class="btn-red btn-xs hidden" data-ico="parar" title="Desligar o Modo RPG para o grupo inteiro (a mesa fica salva)">Encerrar RPG</button>
         </div>
       </div>
 
@@ -674,9 +676,25 @@
 
       <div class="dc-stage-hero" id="dc-media-stage">
         <div id="dc-stage-placeholder" class="dc-stage-placeholder">
-          <div class="dc-stage-icon">📺</div>
-          <h3>Nada sendo transmitido agora</h3>
-          <p>Clique em <strong>🖥️ Transmitir Tela</strong> para mostrar um monitor ou janela, ou em <strong>▶️ YouTube</strong> para assistir a um vídeo junto com quem está no canal de voz.</p>
+          <div class="so-fora-da-voz">
+            <h3>Entre na voz para conversar</h3>
+            <p>Na chamada você também pode transmitir a tela, assistir ao YouTube em conjunto e jogar RPG.</p>
+            <div class="dc-vazio-acoes">
+              <button id="dc-vazio-entrar" type="button" class="destaque" data-ico="mic">Entrar na voz</button>
+            </div>
+          </div>
+          <div class="so-na-voz">
+            <h3>Nada sendo transmitido</h3>
+            <p>Mostre um monitor ou uma janela, ou assistam a um vídeo juntos.</p>
+            <div class="dc-vazio-acoes">
+              <button id="dc-vazio-tela" type="button" data-ico="tela">Transmitir tela</button>
+              <button id="dc-vazio-yt" type="button" data-ico="video">Assistir ao YouTube</button>
+            </div>
+          </div>
+          <div class="dc-convite">
+            <div><span>Chame seus amigos com o código</span><strong id="dc-vazio-codigo">RPG-0000</strong></div>
+            <button id="dc-vazio-copiar" type="button" data-ico="convite">Copiar convite</button>
+          </div>
           <div id="ss-mobile-viewer-hint" class="meta-line hidden" style="margin-top:8px;color:#fde68a;">📱 Transmissão disponível no PC; você pode assistir normalmente.</div>
         </div>
 
@@ -774,12 +792,11 @@
     <aside class="dc-chat-col">
       <div class="dc-chat-header">
         <strong id="dc-chat-channel-title"># geral</strong>
-        <span class="meta-line">Chat P2P do canal</span>
       </div>
       <div id="dc-chat-feed" class="dc-chat-feed"></div>
       <div class="dc-chat-composer">
-        <input id="dc-chat-input" type="text" placeholder="Enviar mensagem no canal (ou /r 1d20)..." />
-        <button id="dc-chat-send" type="button" class="btn-green">Enviar</button>
+        <input id="dc-chat-input" type="text" placeholder="Mensagem ou /r 1d20" />
+        <button id="dc-chat-send" type="button" data-ico="enviar" title="Enviar" aria-label="Enviar"></button>
       </div>
     </aside>
   </div>
@@ -792,7 +809,7 @@
           <span class="launcher-logo">🐉</span>
           <div>
             <h1>Mesa RPG P2P <span class="version-pill">v2.3</span></h1>
-            <p class="launcher-sub">Mesa Virtual D&amp;D 5e/2024 e Grupos de Voz estilo Discord • 100% P2P</p>
+            <p class="launcher-sub">Voz, telas e RPG de mesa com os seus amigos</p>
           </div>
         </div>
 
@@ -806,78 +823,73 @@
             <span id="ln-profile-user" class="meta-line">@aventureiro</span>
           </div>
           <button id="ln-btn-voltar" type="button" class="btn-amber btn-xs hidden" title="Fechar esta tela e voltar ao que já estava aberto">✖ Voltar</button>
-          <button id="ln-btn-edit-profile" type="button" class="btn-sec btn-xs">✏️ Editar / Trocar Perfil</button>
+          <button id="ln-btn-edit-profile" type="button" class="btn-sec btn-xs">Editar perfil</button>
         </div>
       </header>
 
       <div class="launcher-cards">
         <!-- Card 1: Grupos (modo principal) -->
         <article class="launcher-card launcher-card-discord">
-          <div class="ln-card-badge">🎧 Voz, Canais &amp; Grupos</div>
-          <h2>Grupos: voz, chat e transmissão de tela</h2>
-          <p>Converse por voz, transmita sua tela e assista a vídeos junto. Quando quiser jogar, <strong>ative o Modo RPG dentro do grupo</strong>, sem sair da chamada.</p>
+          <h2>Converse, transmita a tela e jogue com o seu grupo</h2>
+          <p>O Modo RPG fica dentro do grupo: ligue quando quiserem jogar, sem sair da chamada.</p>
 
           <div class="ln-groups-box">
-            <div class="row between" style="margin-bottom:6px;">
-              <strong style="font-size:0.78rem;color:var(--gold);">Meus Grupos</strong>
-              <button id="ln-btn-group-create" type="button" class="btn-green btn-xs">➕ Criar Grupo</button>
+            <div class="ln-groups-topo">
+              <strong>Meus grupos</strong>
+              <button id="ln-btn-group-create" type="button" data-ico="mais">Criar grupo</button>
             </div>
             <div id="ln-groups-list" class="ln-groups-list"></div>
           </div>
 
           <div class="ln-join-group-row">
-            <input id="ln-discord-code" type="text" placeholder="Código (ex.: RPG-7K2M)" />
+            <input id="ln-discord-code" type="text" placeholder="Código do convite" aria-label="Código do convite" />
             <input id="ln-discord-pass" type="password" placeholder="Senha (se houver)" />
-            <button id="ln-btn-group-join" type="button" class="btn-sec btn-xs">🔗 Entrar</button>
+            <button id="ln-btn-group-join" type="button" class="btn-sec">Entrar</button>
           </div>
-
-          <button id="ln-btn-discord-open" type="button" class="btn-amber ln-card-cta" style="margin-top:8px;">🎧 Abrir meu grupo</button>
         </article>
 
         <!-- Card 2: Mestre de mesa avulsa -->
         <article class="launcher-card launcher-card-gm">
-          <div class="ln-card-badge">👑 Anfitrião (Host)</div>
-          <h2>Mesa avulsa (Mestre)</h2>
-          <p>Abra direto o tabuleiro, o Escudo do Mestre, a iniciativa e os dados 3D, sem criar um grupo.</p>
+          <h2>Mestrar sem grupo</h2>
+          <p>Abre direto o tabuleiro e o Escudo do Mestre.</p>
           <div class="ln-card-spacer"></div>
-          <button id="ln-btn-rpg-gm" type="button" class="btn-amber ln-card-cta">👑 Abrir como Mestre</button>
+          <button id="ln-btn-rpg-gm" type="button" class="btn-amber ln-card-cta">Abrir como Mestre</button>
         </article>
 
         <!-- Card 3: Jogador de mesa avulsa -->
         <article class="launcher-card launcher-card-player">
-          <div class="ln-card-badge">🛡️ Aventureiro</div>
-          <h2>Mesa avulsa (Jogador)</h2>
-          <p>Cole o ID ou link de convite enviado pelo seu Mestre para entrar na mesa com sua Ficha D&amp;D 2024 e voz P2P.</p>
+          <h2>Entrar na mesa de um Mestre</h2>
+          <p>Use o ID ou o link que o Mestre enviou.</p>
           <div class="ln-inline-form">
-            <input id="ln-rpg-code" type="text" placeholder="Cole o ID ou link da sala do Mestre..." />
-            <button id="ln-btn-rpg-join" type="button" class="btn-green ln-card-cta">🛡️ Entrar na Sala</button>
+            <input id="ln-rpg-code" type="text" placeholder="ID ou link da sala" />
+            <button id="ln-btn-rpg-join" type="button" class="btn-green ln-card-cta">Entrar na sala</button>
             <div id="ln-rpg-join-error" class="ln-error hidden"></div>
           </div>
         </article>
       </div>
 
       <footer class="launcher-footer">
-        <span class="meta-line">🔒 Seu perfil e seus grupos são salvos criptografados localmente neste dispositivo (P2P sem servidor externo).</span>
+        <span class="meta-line">Seu perfil e seus grupos ficam salvos só neste computador.</span>
         <label class="chk"><input id="ln-skip-next" type="checkbox" /> Pular esta tela na próxima vez</label>
       </footer>
     </div>
   </div>
 
   <!-- MODAL DE EDITAR / TROCAR PERFIL LOCAL -->
-  <div id="profile-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="prof-modal-title">
+  <div id="profile-modal" class="modal jan hidden" role="dialog" aria-modal="true" aria-labelledby="prof-modal-title">
     <div class="modal-content action-modal-content" style="width:min(460px,94vw);gap:12px;">
-      <div class="row between wizard-header">
-        <strong id="prof-modal-title">👤 Editar / Trocar Perfil Local</strong>
-        <button id="prof-modal-close" type="button" class="btn-sec btn-xs">✖</button>
+      <div class="jan-topo">
+        <h2 id="prof-modal-title">Editar perfil</h2>
+        <button id="prof-modal-close" type="button" class="jan-x" data-ico="x" title="Fechar" aria-label="Fechar"></button>
       </div>
 
       <div class="prof-avatar-row">
         <div id="prof-avatar-preview" class="avatar prof-avatar-big">A</div>
         <div class="prof-avatar-btns">
-          <button id="prof-btn-avatar-upload" type="button" class="btn-sec btn-xs">🖼️ Subir Avatar</button>
+          <button id="prof-btn-avatar-upload" type="button" class="btn-sec btn-xs">Enviar foto</button>
           <input id="prof-avatar-file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
-          <button id="prof-btn-avatar-dicebear" type="button" class="btn-sec btn-xs">🎲 Gerar (DiceBear)</button>
-          <button id="prof-btn-avatar-clear" type="button" class="btn-sec btn-xs" disabled>↩️ Iniciais</button>
+          <button id="prof-btn-avatar-dicebear" type="button" class="btn-sec btn-xs">Gerar avatar</button>
+          <button id="prof-btn-avatar-clear" type="button" class="btn-sec btn-xs" disabled>Usar iniciais</button>
         </div>
       </div>
 
@@ -888,72 +900,78 @@
         <label>@usuário
           <input id="prof-username" type="text" maxlength="24" placeholder="Ex.: aragorn" />
         </label>
-        <label>PIN ou senha local opcional (protegido com PBKDF2-SHA256)
+        <label>PIN para abrir o perfil (opcional)
           <input id="prof-pin" type="password" placeholder="Deixe vazio para manter ou não usar PIN" />
         </label>
         <label id="prof-remove-pin-wrap" class="chk hidden">
           <input id="prof-remove-pin" type="checkbox" /> Remover PIN atual deste perfil
         </label>
         <div id="prof-error" class="ln-error hidden"></div>
-        <span class="meta-line">🔒 Perfil e grupos ficam salvos localmente neste dispositivo com criptografia local (P2P sem servidor externo).</span>
       </div>
 
       <div class="row between wizard-footer">
         <button id="prof-btn-cancel" type="button" class="btn-sec">Cancelar</button>
-        <button id="prof-btn-save" type="button" class="btn-green">💾 Salvar Perfil</button>
+        <button id="prof-btn-save" type="button" class="btn-green">Salvar perfil</button>
       </div>
     </div>
   </div>
 
   <!-- MODAL DE DESBLOQUEIO DE PIN DO PERFIL -->
-  <div id="profile-unlock-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Desbloquear Perfil Local">
+  <div id="profile-unlock-modal" class="modal jan hidden" role="dialog" aria-modal="true" aria-label="Desbloquear Perfil Local">
     <div class="modal-content action-modal-content" style="width:min(380px,92vw);gap:12px;text-align:center;">
       <div id="unlock-avatar" class="avatar prof-avatar-big" style="margin:0 auto;">A</div>
       <strong id="unlock-name">Aventureiro</strong>
-      <span class="meta-line">Digite seu PIN/senha local para desbloquear este perfil.</span>
-      <input id="unlock-pin-input" type="password" placeholder="PIN ou senha local..." />
+      <span class="meta-line">Digite o PIN deste perfil.</span>
+      <input id="unlock-pin-input" type="password" placeholder="PIN" />
       <div id="unlock-pin-error" class="ln-error hidden"></div>
       <div class="row between">
         <button id="unlock-btn-new" type="button" class="btn-sec btn-xs">Criar novo perfil</button>
-        <button id="unlock-btn-confirm" type="button" class="btn-green">🔓 Desbloquear</button>
+        <button id="unlock-btn-confirm" type="button" class="btn-green">Desbloquear</button>
       </div>
     </div>
   </div>
 
   <!-- MODAL CRIAR / ENTRAR EM GRUPO (MODO DISCORD) -->
-  <div id="group-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Criar ou Entrar em Grupo">
-    <div class="modal-content action-modal-content" style="width:min(440px,94vw);gap:12px;">
-      <div class="row between wizard-header">
-        <strong>🎧 Grupos P2P</strong>
-        <button id="grp-modal-close" type="button" class="btn-sec btn-xs">✖</button>
+  <div id="group-modal" class="modal jan hidden" role="dialog" aria-modal="true" aria-labelledby="grp-modal-title">
+    <div class="modal-content" style="width:min(460px,94vw);">
+      <div class="jan-topo">
+        <div>
+          <h2 id="grp-modal-title">Criar grupo</h2>
+          <p id="grp-modal-sub"></p>
+        </div>
+        <button id="grp-modal-close" type="button" class="jan-x" data-ico="x" title="Fechar" aria-label="Fechar"></button>
       </div>
-      <div class="row" style="gap:8px;">
-        <button id="grp-tab-create" type="button" class="btn-amber flex1">➕ Criar Grupo</button>
-        <button id="grp-tab-join" type="button" class="btn-sec flex1">🔗 Entrar em Grupo</button>
+      <div class="abas" role="tablist">
+        <button id="grp-tab-create" type="button" role="tab">Criar grupo</button>
+        <button id="grp-tab-join" type="button" role="tab">Entrar com código</button>
       </div>
 
       <div id="grp-pane-create" class="action-form">
-        <label>Nome do Grupo
-          <input id="grp-create-name" type="text" maxlength="40" placeholder="Ex.: Taverna dos Amigos" />
+        <div class="grp-identidade">
+          <div id="grp-previa" class="grp-previa" aria-hidden="true">🐉</div>
+          <label>Nome do grupo
+            <input id="grp-create-name" type="text" maxlength="40" placeholder="Taverna dos Amigos" />
+          </label>
+        </div>
+        <div>
+          <div class="grp-rotulo">Ícone</div>
+          <div id="grp-icones" class="grp-icones"></div>
+          <input id="grp-create-icon" type="hidden" value="🐉" />
+        </div>
+        <label>Senha (opcional)
+          <input id="grp-create-pass" type="password" autocomplete="new-password" placeholder="Sem senha, basta ter o código" />
         </label>
-        <label>Ícone / Emoji
-          <input id="grp-create-icon" type="text" maxlength="4" value="🐉" placeholder="🐉" />
-        </label>
-        <label>Senha do Grupo (opcional — validada por hash PBKDF2 + nonce)
-          <input id="grp-create-pass" type="password" placeholder="Deixe vazio para grupo aberto" />
-        </label>
-        <span class="meta-line">Um código amigável (ex.: <code>RPG-7K2M</code>) e canais padrão serão criados automaticamente.</span>
-        <button id="grp-btn-confirm-create" type="button" class="btn-green">✅ Criar e Abrir Grupo</button>
+        <button id="grp-btn-confirm-create" type="button" class="principal">Criar grupo</button>
       </div>
 
       <div id="grp-pane-join" class="action-form hidden">
-        <label>Código de Convite do Grupo
-          <input id="grp-join-code" type="text" placeholder="Ex.: RPG-7K2M ou link de convite" />
+        <label>Código ou link do convite
+          <input id="grp-join-code" type="text" placeholder="RPG-7K2M" />
         </label>
-        <label>Senha do Grupo (se protegido)
-          <input id="grp-join-pass" type="password" placeholder="Opcional" />
+        <label>Senha (se o grupo tiver)
+          <input id="grp-join-pass" type="password" autocomplete="off" />
         </label>
-        <button id="grp-btn-confirm-join" type="button" class="btn-green">🔗 Entrar no Grupo</button>
+        <button id="grp-btn-confirm-join" type="button" class="principal">Entrar no grupo</button>
       </div>
 
       <div id="grp-modal-error" class="ln-error hidden"></div>
@@ -961,29 +979,28 @@
   </div>
 
   <!-- MODAL DE SENHA AO ENTRAR EM GRUPO PROTEGIDO -->
-  <div id="group-password-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="gp-auth-title">
+  <div id="group-password-modal" class="modal jan hidden" role="dialog" aria-modal="true" aria-labelledby="gp-auth-title">
     <div class="modal-content action-modal-content" style="width:min(380px,92vw);gap:12px;">
-      <strong id="gp-auth-title">🔒 Senha do Grupo</strong>
-      <span class="meta-line">A senha é validada com prova criptográfica (PBKDF2 + nonce) e nunca trafega em texto puro.</span>
+      <div class="jan-topo"><div><h2 id="gp-auth-title">Este grupo tem senha</h2><p>Peça a senha para quem criou o grupo.</p></div></div>
       <input id="gp-auth-input" type="password" placeholder="Digite a senha do grupo..." />
       <div id="gp-auth-error" class="ln-error hidden"></div>
       <div class="row between">
         <button id="gp-auth-cancel" type="button" class="btn-sec">Cancelar</button>
-        <button id="gp-auth-confirm" type="button" class="btn-green">🔓 Entrar</button>
+        <button id="gp-auth-confirm" type="button" class="btn-green">Entrar</button>
       </div>
     </div>
   </div>
 
   <!-- MODAL CRIAR NOVO CANAL (TEXTO OU VOZ — APENAS DONO) -->
-  <div id="channel-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ch-modal-title">
+  <div id="channel-modal" class="modal jan hidden" role="dialog" aria-modal="true" aria-labelledby="ch-modal-title">
     <div class="modal-content action-modal-content" style="width:min(360px,92vw);gap:12px;">
-      <div class="row between wizard-header">
-        <strong id="ch-modal-title"># Novo Canal</strong>
-        <button id="ch-modal-close" type="button" class="btn-sec btn-xs">✖</button>
+      <div class="jan-topo">
+        <h2 id="ch-modal-title">Novo canal</h2>
+        <button id="ch-modal-close" type="button" class="jan-x" data-ico="x" title="Fechar" aria-label="Fechar"></button>
       </div>
       <input id="ch-modal-name" type="text" maxlength="28" placeholder="Nome do canal..." />
       <div class="row" style="justify-content:flex-end;">
-        <button id="ch-modal-confirm" type="button" class="btn-green">➕ Criar Canal</button>
+        <button id="ch-modal-confirm" type="button" class="principal">Criar canal</button>
       </div>
     </div>
   </div>
@@ -1106,6 +1123,7 @@
 
   <!-- MÓDULOS DA APLICAÇÃO -->
   <script src="js/nucleo/state.js"></script>
+  <script src="js/interface/icones.js"></script>
   <script src="js/nucleo/security.js"></script>
   <script src="js/nucleo/profile.js"></script>
   <script src="js/grupo/groups.js"></script>

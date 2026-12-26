@@ -27,7 +27,7 @@ window.RPG.launcher = (function () {
     lista.innerHTML = '';
 
     if (!grupos.length) {
-      lista.innerHTML = '<div class="ln-groups-empty">Nenhum grupo salvo ainda. Crie um grupo ou entre com um código!</div>';
+      lista.innerHTML = '<div class="ln-groups-empty">Você ainda não tem grupos. Crie um ou entre com o código de um amigo.</div>';
       return;
     }
 
@@ -55,7 +55,7 @@ window.RPG.launcher = (function () {
       btnDel.type = 'button';
       btnDel.className = 'btn-sec btn-xs';
       btnDel.title = 'Remover grupo da lista local';
-      btnDel.textContent = '🗑️';
+      RPG.porIcone(btnDel, 'lixo');
       btnDel.onclick = async (e) => {
         e.stopPropagation();
         // Pede um segundo clique: excluir um grupo próprio apaga o código, os canais e as mensagens dele
@@ -66,7 +66,7 @@ window.RPG.launcher = (function () {
           setTimeout(() => {
             delete btnDel.dataset.confirmar;
             btnDel.className = 'btn-sec btn-xs';
-            btnDel.textContent = '🗑️';
+            RPG.porIcone(btnDel, 'lixo');
           }, 3500);
           return;
         }
@@ -231,13 +231,11 @@ window.RPG.launcher = (function () {
     if (btnJog) btnJog.onclick = () => entrarModoRpgJogador(inpRpg ? inpRpg.value : '');
     if (inpRpg) inpRpg.addEventListener('keydown', (e) => { if (e.key === 'Enter') entrarModoRpgJogador(inpRpg.value); });
 
-    const btnDiscord = document.getElementById('ln-btn-discord-open');
     const btnCreateGrp = document.getElementById('ln-btn-group-create');
     const btnJoinGrp = document.getElementById('ln-btn-group-join');
     const inpGrpCode = document.getElementById('ln-discord-code');
     const inpGrpPass = document.getElementById('ln-discord-pass');
 
-    if (btnDiscord) btnDiscord.onclick = () => entrarModoDiscord();
     if (btnCreateGrp) btnCreateGrp.onclick = () => { if (RPG.groups) RPG.groups.abrirModalGrupo('criar'); };
     if (btnJoinGrp) {
       btnJoinGrp.onclick = async () => {

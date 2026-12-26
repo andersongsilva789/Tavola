@@ -172,13 +172,13 @@ window.RPG.screenshare = (function () {
         btn.classList.add('ss-unavailable-mobile');
         btn.title = 'Transmissão disponível no PC; você pode assistir normalmente';
         if (btn.id === 'dc-stage-btn-screenshare') {
-          btn.textContent = '🖥️ Só no PC (Assistir OK)';
+          RPG.porIcone(btn, 'tela', 'Só no PC');
           btn.className = 'btn-sec btn-xs ss-unavailable-mobile';
         } else if (btn.id === 'btn-rpg-screenshare') {
           btn.textContent = '🖥️ PC';
           btn.className = 'btn-sec btn-xs ss-unavailable-mobile';
         } else {
-          btn.textContent = '🖥️';
+          RPG.porIcone(btn, 'tela');
           btn.className = 'btn-sec btn-xs ss-unavailable-mobile';
         }
         return;
@@ -187,7 +187,7 @@ window.RPG.screenshare = (function () {
       btn.disabled = false;
       btn.classList.remove('ss-unavailable-mobile');
       if (btn.id === 'dc-btn-screenshare') {
-        btn.textContent = ativo ? '⏹️' : '🖥️';
+        RPG.porIcone(btn, ativo ? 'parar' : 'tela');
         btn.title = ativo ? 'Parar Transmissão de Tela' : 'Transmitir Tela';
         btn.className = ativo ? 'btn-red btn-xs' : 'btn-sec btn-xs';
       } else if (btn.id === 'btn-rpg-screenshare') {
@@ -195,7 +195,7 @@ window.RPG.screenshare = (function () {
         btn.title = ativo ? 'Parar Transmissão de Tela' : 'Transmitir Tela para a mesa';
         btn.className = ativo ? 'btn-red btn-xs' : 'btn-sec btn-xs';
       } else {
-        btn.textContent = ativo ? '⏹️ Parar Transmissão' : '🖥️ Transmitir Tela';
+        RPG.porIcone(btn, ativo ? 'parar' : 'tela', ativo ? 'Parar transmissão' : 'Transmitir tela');
         btn.className = ativo ? 'btn-red btn-xs' : 'btn-amber btn-xs';
       }
     });

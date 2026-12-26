@@ -356,7 +356,7 @@ window.RPG.groups = (function () {
     const btnFimMesa = document.getElementById('btn-encerrar-rpg');
     const aviso = document.getElementById('dc-rpg-banner');
     if (btn) {
-      btn.textContent = ativo ? '🎲 Abrir mesa de RPG' : '🎲 Ativar Modo RPG';
+      RPG.porIcone(btn, 'dado', ativo ? 'Abrir mesa de RPG' : 'Ativar Modo RPG');
       btn.className = ativo ? 'btn-green btn-xs' : 'btn-sec btn-xs';
       btn.classList.toggle('hidden', !grupo || (!dono && !ativo));
       btn.title = dono
@@ -766,7 +766,10 @@ window.RPG.groups = (function () {
     }
 
     if (nomeEl) nomeEl.textContent = `${grupo.icon} ${grupo.name}${grupo.hasPassword ? ' 🔒' : ''}`;
+    if (nomeEl) nomeEl.title = grupo.name;
     if (codeEl) codeEl.textContent = grupo.code;
+    const codVazio = document.getElementById('dc-vazio-codigo');
+    if (codVazio) codVazio.textContent = grupo.code;
     if (btnAddTxt) btnAddTxt.classList.toggle('hidden', !grupo.isOwner);
     if (btnAddVoz) btnAddVoz.classList.toggle('hidden', !grupo.isOwner);
 
@@ -800,7 +803,7 @@ window.RPG.groups = (function () {
           del.type = 'button';
           del.className = 'dc-ch-del';
           del.title = 'Remover canal de texto';
-          del.textContent = '🗑️';
+          RPG.porIcone(del, 'lixo');
           del.onclick = (e) => { e.stopPropagation(); removerCanal(ch.id); };
           item.appendChild(del);
         }
@@ -824,7 +827,7 @@ window.RPG.groups = (function () {
         const btnMain = document.createElement('button');
         btnMain.type = 'button';
         btnMain.className = 'dc-channel-btn';
-        btnMain.innerHTML = `<span class="dc-ch-hash">🔊</span><span class="dc-ch-name">${RPG.esc(ch.name)}</span>`;
+        btnMain.innerHTML = `<span class="dc-ch-hash">${RPG.icone('som')}</span><span class="dc-ch-name">${RPG.esc(ch.name)}</span>`;
         btnMain.onclick = () => entrarCanalVoz(ch.id);
         item.appendChild(btnMain);
 
@@ -833,7 +836,7 @@ window.RPG.groups = (function () {
           del.type = 'button';
           del.className = 'dc-ch-del';
           del.title = 'Remover canal de voz';
-          del.textContent = '🗑️';
+          RPG.porIcone(del, 'lixo');
           del.onclick = (e) => { e.stopPropagation(); removerCanal(ch.id); };
           item.appendChild(del);
         }
@@ -883,7 +886,7 @@ window.RPG.groups = (function () {
             }
 
             const ico = document.createElement('span');
-            ico.textContent = iconeVoz(info);
+            RPG.porIcone(ico, iconeVoz(info));
             ico.title = textoVoz(info);
             top.appendChild(ico);
             row.appendChild(top);
@@ -941,7 +944,7 @@ window.RPG.groups = (function () {
   }
 
   function iconeVoz(info) {
-    return info.ensurdecido ? '🙉' : info.semMicrofone ? '👂' : info.mutado ? '🔇' : '🎙️';
+    return info.ensurdecido ? 'foneOff' : info.semMicrofone ? 'ouvir' : info.mutado ? 'micOff' : 'mic';
   }
 
   function textoVoz(info) {
@@ -955,8 +958,10 @@ window.RPG.groups = (function () {
     if (!grid) return;
 
     const chVoz = grupo && grupo.channels.find((c) => c.id === canalVozAtivoId && c.type === 'voice');
+    const shell = document.getElementById('discord-shell');
+    if (shell) shell.classList.toggle('em-voz', !!chVoz);
     if (title) {
-      title.textContent = chVoz ? `🔊 Conectado em ${chVoz.name}` : '🔇 Clique em um Canal de Voz na barra esquerda para entrar';
+      RPG.porIcone(title, chVoz ? 'som' : 'somOff', chVoz ? chVoz.name : 'Fora da voz');
     }
 
     const participantes = RPG.state.participantes || {};
@@ -998,7 +1003,8 @@ window.RPG.groups = (function () {
         meta.appendChild(live);
       }
       const st = document.createElement('span');
-      st.textContent = `${iconeVoz(info)} ${textoVoz(info)}`;
+      RPG.porIcone(st, iconeVoz(info));
+      st.title = textoVoz(info);
       meta.appendChild(st);
       if (!ehLocal && RPG.net && RPG.net.calcularInfoLatencia) {
         const lat = RPG.net.calcularInfoLatencia(pid);
@@ -1028,7 +1034,7 @@ window.RPG.groups = (function () {
     garantirBuffersGrupo(grupo.id);
     const msgs = mensagensPorGrupo[grupo.id][ch.id] || [];
     if (!msgs.length) {
-      feed.innerHTML = `<div class="dc-chat-empty">Bem-vindo ao canal <strong>#${RPG.esc(ch.name)}</strong>! As mensagens deste canal ficam isoladas dos demais canais.</div>`;
+      feed.innerHTML = `<div class="dc-chat-empty"><strong>#${RPG.esc(ch.name)}</strong>Ninguém escreveu aqui ainda. Mande a primeira mensagem.</div>`;
       return;
     }
 
@@ -1067,13 +1073,13 @@ window.RPG.groups = (function () {
     const btnSurdo = document.getElementById('dc-btn-deafen');
     if (btnSurdo) {
       btnSurdo.disabled = !naVoz;
-      btnSurdo.textContent = surdo ? '🙉' : '🎧';
+      RPG.porIcone(btnSurdo, surdo ? 'foneOff' : 'fone');
       btnSurdo.className = surdo ? 'btn-red btn-xs' : 'btn-sec btn-xs';
       btnSurdo.title = surdo ? 'Voltar a ouvir a chamada' : 'Desligar o áudio da chamada (e o seu microfone)';
     }
     if (btnMute) {
       btnMute.disabled = !naVoz;
-      btnMute.textContent = mutado ? '🔇' : '🎙️';
+      RPG.porIcone(btnMute, mutado ? 'micOff' : 'mic');
       btnMute.className = mutado ? 'btn-red btn-xs' : 'btn-sec btn-xs';
       btnMute.title = mutado ? 'Desmutar microfone' : 'Mutar microfone';
     }
@@ -1102,23 +1108,43 @@ window.RPG.groups = (function () {
   }
 
   // ===== MODAIS DE CRIAR/ENTRAR EM GRUPO E CRIAR CANAL =====
+  const ICONES_GRUPO = ['🐉', '⚔️', '🏰', '🔮', '🎲', '🛡️', '🍻', '🎮', '🔥', '🌙', '👑', '💀', '🐺', '🦉', '🚀', '🎧'];
+
+  function escolherIconeGrupo(icone) {
+    document.getElementById('grp-create-icon').value = icone;
+    document.getElementById('grp-previa').textContent = icone;
+    const caixa = document.getElementById('grp-icones');
+    caixa.innerHTML = '';
+    ICONES_GRUPO.forEach((i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = i;
+      b.className = i === icone ? 'ativo' : '';
+      b.setAttribute('aria-pressed', i === icone ? 'true' : 'false');
+      b.setAttribute('aria-label', `Ícone ${i}`);
+      b.onclick = () => escolherIconeGrupo(i);
+      caixa.appendChild(b);
+    });
+  }
+
   function abrirModalGrupo(abaInicial = 'criar') {
     const modal = document.getElementById('group-modal');
     if (!modal) return;
     alternarAbaModalGrupo(abaInicial);
     const inpNome = document.getElementById('grp-create-name');
-    const inpIcon = document.getElementById('grp-create-icon');
     const inpPass = document.getElementById('grp-create-pass');
     const inpCode = document.getElementById('grp-join-code');
     const inpJoinPass = document.getElementById('grp-join-pass');
     const err = document.getElementById('grp-modal-error');
     if (inpNome) inpNome.value = '';
-    if (inpIcon) inpIcon.value = '🐉';
+    escolherIconeGrupo('🐉');
     if (inpPass) inpPass.value = '';
     if (inpCode) inpCode.value = '';
     if (inpJoinPass) inpJoinPass.value = '';
     if (err) { err.textContent = ''; err.classList.add('hidden'); }
     modal.classList.remove('hidden');
+    const foco = abaInicial === 'entrar' ? inpCode : inpNome;
+    if (foco) setTimeout(() => foco.focus(), 50);
   }
 
   function fecharModalGrupo() {
@@ -1134,8 +1160,13 @@ window.RPG.groups = (function () {
     const ehCriar = aba !== 'entrar';
     if (pCriar) pCriar.classList.toggle('hidden', !ehCriar);
     if (pEntrar) pEntrar.classList.toggle('hidden', ehCriar);
-    if (bCriar) bCriar.className = ehCriar ? 'btn-amber flex1' : 'btn-sec flex1';
-    if (bEntrar) bEntrar.className = !ehCriar ? 'btn-amber flex1' : 'btn-sec flex1';
+    if (bCriar) bCriar.setAttribute('aria-selected', String(ehCriar));
+    if (bEntrar) bEntrar.setAttribute('aria-selected', String(!ehCriar));
+    document.getElementById('grp-modal-title').textContent = ehCriar ? 'Criar grupo' : 'Entrar em um grupo';
+    document.getElementById('grp-modal-sub').textContent = ehCriar
+      ? 'O grupo já vem com canais de texto e de voz. Depois é só enviar o código aos amigos.'
+      : 'Use o código que você recebeu de quem criou o grupo.';
+    document.getElementById('grp-modal-error').classList.add('hidden');
   }
 
   function abrirModalNovoCanal(type) {
@@ -1146,7 +1177,7 @@ window.RPG.groups = (function () {
     const titulo = document.getElementById('ch-modal-title');
     const inp = document.getElementById('ch-modal-name');
     if (!modal || !inp) return;
-    if (titulo) titulo.textContent = tipoNovoCanal === 'voice' ? '🔊 Novo Canal de Voz' : '# Novo Canal de Texto';
+    if (titulo) titulo.textContent = tipoNovoCanal === 'voice' ? 'Novo canal de voz' : 'Novo canal de texto';
     inp.value = '';
     inp.placeholder = tipoNovoCanal === 'voice' ? 'Ex.: Taverna, Sala VIP' : 'Ex.: memes, lore, notas';
     modal.classList.remove('hidden');
@@ -1166,8 +1197,14 @@ window.RPG.groups = (function () {
     const btn = botao || document.getElementById('dc-btn-copy-invite');
     const ok = !!(RPG.net && await RPG.net.copiarTexto(texto));
     if (!btn) return;
-    btn.textContent = ok ? '✅ Copiado!' : grupo.code;
-    setTimeout(() => { btn.textContent = '🔗 Convite'; }, ok ? 1600 : 6000);
+    const rotulo = btn.id === 'dc-vazio-copiar' ? 'Copiar convite' : 'Convite';
+    btn.classList.add('com-aviso');
+    RPG.porIcone(btn, 'convite', ok ? 'Copiado!' : grupo.code);
+    clearTimeout(btn._voltar);
+    btn._voltar = setTimeout(() => {
+      btn.classList.remove('com-aviso');
+      RPG.porIcone(btn, 'convite', rotulo);
+    }, ok ? 1600 : 6000);
   }
 
   function init() {
@@ -1179,6 +1216,22 @@ window.RPG.groups = (function () {
 
     const ligar = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
     ligar('dc-btn-rpg', ativarModoRpg);
+    ligar('dc-vazio-entrar', () => entrarCanalVoz(''));
+    ligar('dc-vazio-copiar', () => copiarConviteGrupo(document.getElementById('dc-vazio-copiar')));
+    ligar('dc-vazio-tela', () => document.getElementById('dc-stage-btn-screenshare').click());
+    ligar('dc-vazio-yt', () => document.getElementById('dc-stage-btn-youtube').click());
+
+    // Enter confirma e Esc fecha as janelas de grupo
+    const modalGrupo = document.getElementById('group-modal');
+    if (modalGrupo) {
+      modalGrupo.addEventListener('input', () => document.getElementById('grp-modal-error').classList.add('hidden'));
+      modalGrupo.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') fecharModalGrupo();
+        if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
+        const criando = !document.getElementById('grp-pane-create').classList.contains('hidden');
+        document.getElementById(criando ? 'grp-btn-confirm-create' : 'grp-btn-confirm-join').click();
+      });
+    }
     ligar('dc-rpg-banner-entrar', ativarModoRpg);
     ligar('dc-btn-rpg-encerrar', encerrarModoRpg);
     ligar('btn-encerrar-rpg', encerrarModoRpg);
@@ -1227,10 +1280,18 @@ window.RPG.groups = (function () {
           if (err) { err.textContent = 'Informe um nome para o grupo.'; err.classList.remove('hidden'); }
           return;
         }
-        const g = await criarGrupo({ name: nome, icon, password: pass });
-        fecharModalGrupo();
-        if (RPG.launcher) RPG.launcher.fecharLauncher();
-        await abrirGrupo(g.id);
+        if (btnConfirmC.disabled) return;
+        btnConfirmC.disabled = true; // clique duplo não cria dois grupos
+        try {
+          const g = await criarGrupo({ name: nome, icon, password: pass });
+          fecharModalGrupo();
+          if (RPG.launcher) RPG.launcher.fecharLauncher();
+          await abrirGrupo(g.id);
+        } catch (e) {
+          if (err) { err.textContent = 'Não consegui criar o grupo. Tente de novo.'; err.classList.remove('hidden'); }
+        } finally {
+          btnConfirmC.disabled = false;
+        }
       };
     }
 

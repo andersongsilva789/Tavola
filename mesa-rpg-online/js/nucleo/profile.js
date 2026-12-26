@@ -159,7 +159,7 @@ window.RPG.profile = (function () {
     const wrapRemPin = document.getElementById('prof-remove-pin-wrap');
     const errEl = document.getElementById('prof-error');
 
-    if (titulo) titulo.textContent = primeiroUso ? '👤 Criar Perfil Local' : '👤 Editar / Trocar Perfil Local';
+    if (titulo) titulo.textContent = primeiroUso ? 'Criar perfil' : 'Editar perfil';
     if (inpNome) inpNome.value = profile.displayName || 'Aventureiro';
     if (inpUser) inpUser.value = profile.username || 'aventureiro';
     if (inpPin) inpPin.value = '';
