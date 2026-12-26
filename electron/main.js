@@ -16,7 +16,7 @@ const {
 } = require('electron');
 
 const ESQUEMA = 'mesa';
-const APP_BUILD = '2.2.0';
+const APP_BUILD = '2.3.0';
 let pendingScreenChoice = null; // { sourceId, includeAudio }
 const WEB_ROOT = path.resolve(__dirname, '..', 'mesa-rpg-online');
 

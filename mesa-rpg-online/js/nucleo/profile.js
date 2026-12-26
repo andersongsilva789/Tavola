@@ -9,7 +9,8 @@ window.RPG.profile = (function () {
     avatarDataUrl: '',
     pinRecord: null, // { alg, iterations, salt, hash } — nunca PIN em texto puro
     skipLauncher: false,
-    lastMode: 'rpg_gm', // 'rpg_gm' | 'rpg_player' | 'discord'
+    lastMode: 'discord', // 'rpg_gm' | 'rpg_player' | 'discord'
+    lastGroupId: '',
     configured: false,
     updatedAt: 0
   };
@@ -271,6 +272,7 @@ window.RPG.profile = (function () {
   async function definirPreferenciasLauncher(opts = {}) {
     if (typeof opts.skipLauncher === 'boolean') profile.skipLauncher = opts.skipLauncher;
     if (typeof opts.lastMode === 'string' && opts.lastMode) profile.lastMode = opts.lastMode;
+    if (typeof opts.lastGroupId === 'string') profile.lastGroupId = opts.lastGroupId;
     await salvar();
   }
 

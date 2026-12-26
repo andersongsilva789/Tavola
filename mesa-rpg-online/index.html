@@ -12,13 +12,15 @@
     <!-- ÁREA PRINCIPAL (ESQUERDA / CENTRO) -->
     <main class="main-area">
       <nav class="top-tabs">
-        <div class="brand">🐉 Mesa RPG P2P <span class="version-pill" title="v2.2: Watch Together YouTube + Transmissão de Tela + Modo Discord + RPG P2P">v2.2</span></div>
+        <div class="brand">🐉 Mesa RPG P2P <span class="version-pill" title="v2.3: grupos com voz e várias transmissões de tela, com Modo RPG que liga e desliga">v2.3</span></div>
         <button class="tab-btn active" data-tab="vtt">🗺️ Tabuleiro</button>
         <button class="tab-btn" data-tab="sheet">📜 Ficha 2024</button>
         <button class="tab-btn" data-tab="compendium">📚 Compêndio</button>
         <button class="tab-btn" data-tab="gm">🛡️ Escudo do Mestre</button>
         <div class="spacer"></div>
-        <button id="btn-trocar-modo-rpg" type="button" class="btn-sec btn-xs" title="Voltar à Tela Inicial para trocar entre Modo RPG e Modo Discord">⇄ Trocar Modo</button>
+        <button id="btn-voltar-discord" type="button" class="btn-amber btn-xs so-grupo" title="Voltar para a tela do grupo. A mesa continua aberta e a chamada não cai">🎧 Voltar ao Discord</button>
+        <button id="btn-encerrar-rpg" type="button" class="btn-red btn-xs so-grupo hidden" title="Desligar o Modo RPG para o grupo inteiro (a mesa fica salva)">⏹ Encerrar RPG</button>
+        <button id="btn-trocar-modo-rpg" type="button" class="btn-sec btn-xs so-mesa" title="Voltar à Tela Inicial">⇄ Tela Inicial</button>
         <button id="btn-ajuda-tutorial" class="btn-help" title="Abrir tutorial interativo">?</button>
         <span id="role-badge" class="badge badge-gm">👑 Mestre (Host)</span>
       </nav>
@@ -144,6 +146,12 @@
           <div id="painel-token" class="floating-panel">
             <label>Nome <input id="edit-nome" type="text" /></label>
             <label>HP <input id="edit-hp" type="number" /> / <input id="edit-hp-max" type="number" /></label>
+            <label title="Classe de Armadura: os ataques são comparados com este valor">CA <input id="edit-ca" type="number" min="0" /></label>
+            <span class="row" style="gap:4px;">
+              <input id="token-delta" type="number" min="0" placeholder="PV" aria-label="Valor de dano ou cura" />
+              <button id="btn-token-dano" type="button" class="btn-red btn-xs" title="Aplicar dano (gasta PV temporários primeiro)">💥 Dano</button>
+              <button id="btn-token-cura" type="button" class="btn-green btn-xs" title="Curar até o máximo de PV">💚 Cura</button>
+            </span>
             <label>Cor <input id="edit-cor" type="color" /></label>
             <span id="token-gm-fields" class="row" style="gap:8px;">
               <label>Tipo
@@ -204,8 +212,11 @@
                     <option value="reaction">↩️ Reação</option>
                   </select>
                 </label>
-                <label class="flex1">Rolagem (opcional)
+                <label class="flex1">Ataque
                   <input id="cb-formula" type="text" placeholder="Ex.: 1d20+5" />
+                </label>
+                <label class="flex1">Dano
+                  <input id="cb-damage" type="text" placeholder="Ex.: 1d8+3" />
                 </label>
               </div>
               <label>Nota curta (opcional)
@@ -272,8 +283,8 @@
           <input id="nome" class="flex1" type="text" value="Aventureiro" placeholder="Seu nome na mesa" />
           <button id="btn-copiar-link" disabled title="Copiar link de convite ou ID">🔗 Convite</button>
         </div>
-        <div class="meta-line">ID da Sala: <span id="meu-id" class="id-code">Conectando...</span></div>
-        <div class="row">
+        <div class="meta-line so-mesa">ID da Sala: <span id="meu-id" class="id-code">Conectando...</span></div>
+        <div class="row so-mesa">
           <input id="id-destino" class="flex1" type="text" placeholder="Cole o ID do Mestre..." />
           <button id="btn-conectar" class="btn-green">Entrar</button>
           <button id="btn-sair-sala" class="btn-red hidden" title="Sair da sala e voltar ao modo Mestre">🚪 Sair</button>
@@ -300,7 +311,7 @@
             <button id="btn-voz-config" class="btn-sec" title="Configurações de Áudio (Microfone, Saída e Push-to-Talk)">⚙️</button>
           </div>
         </div>
-        <button id="btn-rpg-screen-rejoin" type="button" class="btn-red btn-xs hidden" style="width:100%;">🔴 Assistir transmissão AO VIVO</button>
+        <div id="rpg-live-strip" class="live-strip live-strip-lateral hidden" aria-label="Transmissões ao vivo"></div>
         <div id="voice-ptt-status" class="voice-ptt-status hidden" role="status" aria-live="polite">
           <span id="voice-ptt-status-text">🎙️ Push-to-Talk • Segure [V] para falar</span>
         </div>
@@ -592,6 +603,7 @@
         <div style="min-width:0;">
           <div id="dc-group-name" class="dc-group-title">🐉 Meu Grupo</div>
           <div class="dc-group-code-row">
+            <span id="dc-conn-dot" class="dc-conn-dot wait" title="Conectando..."></span>
             <span class="meta-line">Código: <strong id="dc-group-code" class="id-code">RPG-0000</strong></span>
           </div>
         </div>
@@ -625,7 +637,8 @@
         <div class="dc-footer-actions">
           <button id="dc-btn-screenshare" type="button" class="btn-sec btn-xs" title="Transmitir Tela">🖥️</button>
           <button id="dc-btn-edit-profile" type="button" class="btn-sec btn-xs" title="Editar / Trocar Perfil Local">✏️</button>
-          <button id="dc-btn-mute" type="button" class="btn-sec btn-xs" disabled title="Mutar microfone">🔇</button>
+          <button id="dc-btn-mute" type="button" class="btn-sec btn-xs" disabled title="Mutar microfone">🎙️</button>
+          <button id="dc-btn-deafen" type="button" class="btn-sec btn-xs" disabled title="Desligar o áudio da chamada (e o seu microfone)">🎧</button>
           <button id="dc-btn-audio-cfg" type="button" class="btn-sec btn-xs" title="Configurações de Áudio (Microfone, Saída e Push-to-Talk)">⚙️</button>
           <button id="dc-btn-leave-voice" type="button" class="btn-red btn-xs" disabled title="Desconectar do canal de voz">📞</button>
         </div>
@@ -643,24 +656,28 @@
           </div>
           <button id="dc-stage-btn-youtube" type="button" class="btn-sec btn-xs" title="Abrir YouTube sincronizado (Watch Together)">▶️ YouTube</button>
           <button id="dc-stage-btn-screenshare" type="button" class="btn-amber btn-xs" title="Transmitir monitor ou janela neste canal de voz">🖥️ Transmitir Tela</button>
-          <button id="btn-trocar-modo-discord" type="button" class="btn-sec btn-xs" title="Voltar à Tela Inicial para trocar de modo">⇄ Trocar Modo</button>
+          <button id="dc-btn-rpg" type="button" class="btn-sec btn-xs" title="Abre a mesa de RPG para o grupo, sem sair da chamada">🎲 Ativar Modo RPG</button>
+          <button id="dc-btn-rpg-encerrar" type="button" class="btn-red btn-xs hidden" title="Desligar o Modo RPG para o grupo inteiro (a mesa fica salva)">⏹ Encerrar RPG</button>
+          <button id="btn-trocar-modo-discord" type="button" class="btn-sec btn-xs" title="Voltar à Tela Inicial">⇄ Tela Inicial</button>
         </div>
       </div>
+
+      <div id="dc-conn-banner" class="dc-faixa dc-conn-banner hidden" role="status" aria-live="polite">
+        <span id="dc-conn-text">⏳ Conectando ao grupo...</span>
+        <button id="dc-conn-retry" type="button" class="btn-amber btn-xs hidden">🔄 Reconectar</button>
+      </div>
+      <div id="dc-rpg-banner" class="dc-faixa dc-rpg-banner hidden" role="status">
+        <span>🎲 <strong>O Modo RPG está ligado.</strong> A chamada continua enquanto você joga.</span>
+        <button id="dc-rpg-banner-entrar" type="button" class="btn-green btn-xs">Entrar na mesa</button>
+      </div>
+      <div id="dc-live-strip" class="live-strip hidden" aria-label="Transmissões ao vivo"></div>
 
       <div class="dc-stage-hero" id="dc-media-stage">
         <div id="dc-stage-placeholder" class="dc-stage-placeholder">
           <div class="dc-stage-icon">📺</div>
-          <h3>Palco de Transmissão de Tela &amp; Watch Together</h3>
-          <p>Clique em <strong>🖥️ Transmitir Tela</strong> para compartilhar monitor/janela em tempo real ou em <strong>▶️ YouTube</strong> para assistir vídeos sincronizados com o grupo.</p>
-          <div class="row" style="justify-content:center;gap:8px;margin-top:8px;">
-            <span class="dc-soon-pill" style="border-color:rgba(34,197,94,0.5);color:#86efac;">🖥️ Transmissão de Tela • Ativa</span>
-            <span class="dc-soon-pill" style="border-color:rgba(34,197,94,0.5);color:#86efac;">▶️ YouTube Watch Together • Ativo</span>
-          </div>
+          <h3>Nada sendo transmitido agora</h3>
+          <p>Clique em <strong>🖥️ Transmitir Tela</strong> para mostrar um monitor ou janela, ou em <strong>▶️ YouTube</strong> para assistir a um vídeo junto com quem está no canal de voz.</p>
           <div id="ss-mobile-viewer-hint" class="meta-line hidden" style="margin-top:8px;color:#fde68a;">📱 Transmissão disponível no PC; você pode assistir normalmente.</div>
-          <div id="dc-screen-rejoin-bar" class="ss-rejoin-bar hidden">
-            <span id="dc-screen-rejoin-text">🔴 Transmissão AO VIVO disponível</span>
-            <button id="dc-screen-rejoin-btn" type="button" class="btn-red btn-xs">👁️ Assistir</button>
-          </div>
         </div>
 
         <!-- PALCO DE VÍDEO AO VIVO (TRANSMISSÃO DE TELA) -->
@@ -774,7 +791,7 @@
         <div class="launcher-brand">
           <span class="launcher-logo">🐉</span>
           <div>
-            <h1>Mesa RPG P2P <span class="version-pill">v2.2</span></h1>
+            <h1>Mesa RPG P2P <span class="version-pill">v2.3</span></h1>
             <p class="launcher-sub">Mesa Virtual D&amp;D 5e/2024 e Grupos de Voz estilo Discord • 100% P2P</p>
           </div>
         </div>
@@ -788,37 +805,17 @@
             </div>
             <span id="ln-profile-user" class="meta-line">@aventureiro</span>
           </div>
+          <button id="ln-btn-voltar" type="button" class="btn-amber btn-xs hidden" title="Fechar esta tela e voltar ao que já estava aberto">✖ Voltar</button>
           <button id="ln-btn-edit-profile" type="button" class="btn-sec btn-xs">✏️ Editar / Trocar Perfil</button>
         </div>
       </header>
 
       <div class="launcher-cards">
-        <!-- Card 1: Mestre -->
-        <article class="launcher-card launcher-card-gm">
-          <div class="ln-card-badge">👑 Anfitrião (Host)</div>
-          <h2>Mestre (Criar Sala RPG)</h2>
-          <p>Abra o tabuleiro VTT completo, Escudo do Mestre, Iniciativa, Mapas, Névoa de Guerra, Dados 3D e canal de voz P2P.</p>
-          <div class="ln-card-spacer"></div>
-          <button id="ln-btn-rpg-gm" type="button" class="btn-amber ln-card-cta">👑 Abrir como Mestre</button>
-        </article>
-
-        <!-- Card 2: Jogador -->
-        <article class="launcher-card launcher-card-player">
-          <div class="ln-card-badge">🛡️ Aventureiro</div>
-          <h2>Jogador (Entrar em Sala RPG)</h2>
-          <p>Cole o ID ou link de convite enviado pelo seu Mestre para entrar na mesa com sua Ficha D&amp;D 2024 e voz P2P.</p>
-          <div class="ln-inline-form">
-            <input id="ln-rpg-code" type="text" placeholder="Cole o ID ou link da sala do Mestre..." />
-            <button id="ln-btn-rpg-join" type="button" class="btn-green ln-card-cta">🛡️ Entrar na Sala</button>
-            <div id="ln-rpg-join-error" class="ln-error hidden"></div>
-          </div>
-        </article>
-
-        <!-- Card 3: Modo Discord -->
+        <!-- Card 1: Grupos (modo principal) -->
         <article class="launcher-card launcher-card-discord">
           <div class="ln-card-badge">🎧 Voz, Canais &amp; Grupos</div>
-          <h2>Modo Discord (Grupos, Voz &amp; Tela)</h2>
-          <p>Crie grupos com código amigável (ex.: <code>RPG-7K2M</code>), canais de texto e voz isolados e trilha sincronizada.</p>
+          <h2>Grupos: voz, chat e transmissão de tela</h2>
+          <p>Converse por voz, transmita sua tela e assista a vídeos junto. Quando quiser jogar, <strong>ative o Modo RPG dentro do grupo</strong>, sem sair da chamada.</p>
 
           <div class="ln-groups-box">
             <div class="row between" style="margin-bottom:6px;">
@@ -834,7 +831,28 @@
             <button id="ln-btn-group-join" type="button" class="btn-sec btn-xs">🔗 Entrar</button>
           </div>
 
-          <button id="ln-btn-discord-open" type="button" class="btn-amber ln-card-cta" style="margin-top:8px;">🎧 Abrir Modo Discord</button>
+          <button id="ln-btn-discord-open" type="button" class="btn-amber ln-card-cta" style="margin-top:8px;">🎧 Abrir meu grupo</button>
+        </article>
+
+        <!-- Card 2: Mestre de mesa avulsa -->
+        <article class="launcher-card launcher-card-gm">
+          <div class="ln-card-badge">👑 Anfitrião (Host)</div>
+          <h2>Mesa avulsa (Mestre)</h2>
+          <p>Abra direto o tabuleiro, o Escudo do Mestre, a iniciativa e os dados 3D, sem criar um grupo.</p>
+          <div class="ln-card-spacer"></div>
+          <button id="ln-btn-rpg-gm" type="button" class="btn-amber ln-card-cta">👑 Abrir como Mestre</button>
+        </article>
+
+        <!-- Card 3: Jogador de mesa avulsa -->
+        <article class="launcher-card launcher-card-player">
+          <div class="ln-card-badge">🛡️ Aventureiro</div>
+          <h2>Mesa avulsa (Jogador)</h2>
+          <p>Cole o ID ou link de convite enviado pelo seu Mestre para entrar na mesa com sua Ficha D&amp;D 2024 e voz P2P.</p>
+          <div class="ln-inline-form">
+            <input id="ln-rpg-code" type="text" placeholder="Cole o ID ou link da sala do Mestre..." />
+            <button id="ln-btn-rpg-join" type="button" class="btn-green ln-card-cta">🛡️ Entrar na Sala</button>
+            <div id="ln-rpg-join-error" class="ln-error hidden"></div>
+          </div>
         </article>
       </div>
 
@@ -1037,8 +1055,9 @@
         </div>
 
         <label class="chk" style="margin-top:4px;">
-          <input id="ss-chk-audio" type="checkbox" /> Incluir áudio do sistema/janela (com fallback automático para vídeo se indisponível)
+          <input id="ss-chk-audio" type="checkbox" /> Transmitir também o som do computador
         </label>
+        <div class="meta-line">Se quem assiste ouvir a própria voz de volta, desligue esta opção: o som do computador inclui o da chamada em alguns PCs.</div>
 
         <div id="ss-mesh-warning" class="ss-mesh-warning hidden" role="alert"></div>
         <div id="ss-modal-error" class="ln-error hidden"></div>
@@ -1086,30 +1105,31 @@
   <script src="data/npc-generator.js"></script>
 
   <!-- MÓDULOS DA APLICAÇÃO -->
-  <script src="js/state.js"></script>
-  <script src="js/security.js"></script>
-  <script src="js/profile.js"></script>
-  <script src="js/groups.js"></script>
-  <script src="js/screenshare.js"></script>
-  <script src="js/watch-youtube.js"></script>
-  <script src="js/launcher.js"></script>
-  <script src="js/permissions.js"></script>
-  <script src="js/network.js"></script>
-  <script src="js/audio.js"></script>
-  <script src="js/voice-settings.js"></script>
-  <script src="js/dice3d.js"></script>
-  <script src="js/initiative.js"></script>
-  <script src="js/combat-bar.js"></script>
-  <script src="js/conditions.js"></script>
-  <script src="js/vtt.js"></script>
-  <script src="js/character-wizard.js"></script>
-  <script src="js/levelup.js"></script>
-  <script src="js/backup.js"></script>
-  <script src="js/sheet.js"></script>
-  <script src="js/npc-generator.js"></script>
-  <script src="js/monsters.js"></script>
-  <script src="js/compendium.js"></script>
-  <script src="js/tutorial.js"></script>
-  <script src="js/main.js"></script>
+  <script src="js/nucleo/state.js"></script>
+  <script src="js/nucleo/security.js"></script>
+  <script src="js/nucleo/profile.js"></script>
+  <script src="js/grupo/groups.js"></script>
+  <script src="js/grupo/screenshare.js"></script>
+  <script src="js/grupo/watch-youtube.js"></script>
+  <script src="js/interface/launcher.js"></script>
+  <script src="js/rpg/permissions.js"></script>
+  <script src="js/nucleo/network.js"></script>
+  <script src="js/grupo/audio.js"></script>
+  <script src="js/grupo/voice-settings.js"></script>
+  <script src="js/rpg/dice3d.js"></script>
+  <script src="js/rpg/initiative.js"></script>
+  <script src="js/rpg/combat.js"></script>
+  <script src="js/rpg/combat-bar.js"></script>
+  <script src="js/rpg/conditions.js"></script>
+  <script src="js/rpg/vtt.js"></script>
+  <script src="js/rpg/character-wizard.js"></script>
+  <script src="js/rpg/levelup.js"></script>
+  <script src="js/rpg/backup.js"></script>
+  <script src="js/rpg/sheet.js"></script>
+  <script src="js/rpg/npc-generator.js"></script>
+  <script src="js/rpg/monsters.js"></script>
+  <script src="js/rpg/compendium.js"></script>
+  <script src="js/interface/tutorial.js"></script>
+  <script src="js/nucleo/main.js"></script>
 </body>
 </html>

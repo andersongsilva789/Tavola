@@ -254,7 +254,13 @@ window.RPG.audio = (function () {
 
   function propagarEstadoAudio() {
     if (!RPG.state.souMestre || !RPG.net) return;
-    RPG.net.enviarParaTodos({ tipo: 'AUDIO_STATE', audio: RPG.state.audio });
+    RPG.net.enviarParaTodos({ tipo: 'AUDIO_STATE', audio: obterEstadoParaEnvio() });
+  }
+
+  // Envia a posição já calculada para agora, sem depender do relógio de quem recebe
+  function obterEstadoParaEnvio() {
+    const st = RPG.state.audio || RPG.DEFAULT_AUDIO;
+    return Object.assign({}, st, { position: calcularPosicaoAlvo(st), updatedAt: Date.now() });
   }
 
   function pararYouTube() {
@@ -768,6 +774,7 @@ window.RPG.audio = (function () {
     mostrarProgressoTransferencia,
     extrairVideoIdYouTube,
     calcularPosicaoAlvo,
+    obterEstadoParaEnvio,
     carregarYouTube,
     aplicarDispositivoSaida,
     getLocalPayload: () => localPayload

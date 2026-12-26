@@ -160,6 +160,8 @@ window.RPG.npcGen = (function () {
       nome: npcAlvo.nome,
       hp: Number(npcAlvo.hp) || 10,
       hpMax: Number(npcAlvo.hp) || 10,
+      ca: Number(npcAlvo.ca) || 0,
+      ataques: [{ nome: npcAlvo.ataqueNome || 'Ataque básico', bonus: RPG.fmtMod(Number(npcAlvo.atqMod) || 0), dano: RPG.extrairFormula(npcAlvo.dano), tipo: '' }],
       cor: npcAlvo.cor || '#6366f1',
       escala: 1,
       tipo: npcAlvo.tokenTipo === 'monster' ? 'monster' : 'npc',
@@ -284,7 +286,7 @@ window.RPG.npcGen = (function () {
     const cardAtualHtml = npcAtual ? `
       <div class="npc-gen-card" style="border-left:4px solid ${esc(npcAtual.cor)};">
         <div class="npc-gen-top">
-          <div class="npc-avatar" data-inicial="${esc((npcAtual.nome || '?')[0].toUpperCase())}" style="background:${esc(npcAtual.cor)};">
+          <div class="npc-avatar" data-inicial="${esc(RPG.inicial(npcAtual.nome))}" style="background:${esc(npcAtual.cor)};">
             <img id="npc-avatar-img" src="${esc(npcAtual.avatarUrl)}" alt="${esc(npcAtual.nome)}" />
           </div>
           <div class="npc-head-info">
@@ -358,7 +360,7 @@ window.RPG.npcGen = (function () {
           ${salvos.map((n) => `
             <div class="npc-saved-row" data-npc-saved="${esc(n.id)}">
               <div class="row" style="gap:8px;min-width:0;flex:1;">
-                <span class="npc-mini-dot" style="background:${esc(n.cor || '#6366f1')};">${esc((n.nome || '?')[0].toUpperCase())}</span>
+                <span class="npc-mini-dot" style="background:${esc(n.cor || '#6366f1')};">${esc(RPG.inicial(n.nome))}</span>
                 <div style="min-width:0;flex:1;">
                   <div><strong>${esc(n.nome)}</strong> <span class="meta-line">• ${esc(n.raca)} • ${esc(n.ocupacao)}</span></div>
                   <div class="meta-line">❤️ ${n.hp} PV • 🛡️ CA ${n.ca} • ⚡ Ini ${RPG.fmtMod(n.iniMod)} • 🔒 ${esc(n.segredo).slice(0, 76)}${String(n.segredo || '').length > 76 ? '…' : ''}</div>

@@ -1,0 +1,102 @@
+MESA RPG ONLINE P2P - VERSÃO 2.3.0
+O que foi feito (dezembro de 2026)
+
+IMPORTANTE
+- Abra: dist\Mesa-RPG-Online-P2P-2.3.0-Portatil.exe
+- Todos do grupo precisam usar a versão 2.3.0. A versão antiga não conversa direito com a nova.
+- Seus perfis, grupos, fichas e mapas salvos continuam no mesmo lugar.
+
+
+1. DISCORD (GRUPOS, VOZ E TELA)
+
+Tela inicial
+- Os grupos agora são a opção principal. O RPG é algo que você liga quando quiser.
+
+Transmissão de tela
+- Várias pessoas podem transmitir ao mesmo tempo. Uma faixa com miniaturas mostra quem está ao vivo; clique para trocar.
+- Uma transmissão nova não tira da sua frente a que você está assistindo.
+- Você pode parar de assistir e voltar depois. Quem transmite para de gastar internet com quem não assiste.
+- Quem transmite também consegue ver a tela dos outros.
+- Quem troca de canal ou reconecta volta a receber as telas daquele canal.
+- O som do computador é opcional.
+
+Voz
+- Quem não tem microfone entra só ouvindo, em vez de receber erro.
+- Botão novo para desligar o áudio da chamada (fone de ouvido).
+- Chamadas que falham ao conectar são refeitas sozinhas.
+- Canais de voz ficam separados de verdade: só se ouve quem está no mesmo canal.
+- O botão de desligar não fica mais cortado no rodapé.
+
+Conexão
+- Aviso na tela quando a conexão cai, com botão Reconectar. O aplicativo também tenta sozinho.
+- Se o dono do grupo fechar o aplicativo, os outros continuam se ouvindo e reconectam quando ele voltar.
+- Senha errada pede a senha de novo. Quem reconecta não precisa digitar outra vez.
+- As mensagens dos canais ficam salvas e quem entra recebe o histórico.
+- O YouTube em conjunto funciona separado por canal de voz.
+
+
+2. MODO RPG LIGA E DESLIGA
+
+- O dono do grupo clica em "Ativar Modo RPG" e a mesa abre para todos.
+- Os outros veem um aviso com o botão "Entrar na mesa".
+- A chamada e as telas continuam enquanto vocês jogam.
+- "Voltar ao Discord" só troca de tela. "Encerrar RPG" desliga para todos, e a mesa fica salva.
+- A mesa avulsa, sem grupo, continua existindo.
+
+
+3. MECÂNICAS DO RPG
+
+Combate
+- O ataque é comparado com a CA do alvo, rola o dano e desconta os PV. Crítico dobra os dados; 1 natural erra.
+- Alvo sem CA preenchida: o dano é rolado, mas quem aplica é o Mestre.
+- Os tokens têm campo de CA e botões de Dano e Cura.
+- Monstros e NPCs chegam ao mapa com CA e ataques prontos.
+- PV temporários são gastos primeiro. Dano em quem se concentra avisa a CD do teste.
+
+Ficha
+- PV e CA da ficha e do token andam juntos. 0 PV não volta mais para o máximo.
+- Magias gastam espaços, mostrados em bolinhas. Magia recusada pelo Mestre devolve o espaço.
+- Descanso curto e descanso longo.
+- O dado de vida é gasto um por vez (antes rolava todos juntos).
+- Testes de morte marcam sucessos e falhas, incluindo 20 e 1 naturais.
+- Especialização em perícias (estrela ao lado da perícia).
+- "Aplicar Raça & Classe" calcula os PV do nível certo.
+- Paladino e ranger têm magias desde o nível 1 (regra de 2024).
+- Vários níveis liberados de uma vez não se perdem mais.
+- Ficha com nome em branco não trava mais.
+
+Mesa
+- Dados aceitam contas mistas (1d8+1d6+3) e "vantagem"/"desvantagem".
+- Iniciativa: desempate por Destreza, rolar de novo troca o valor e as rodadas contam certo.
+- Tokens escondidos pela névoa não podem mais ser clicados nem escolhidos como alvo pelos jogadores.
+- Tokens, névoa, iniciativa e mapa importado voltam ao reabrir.
+- Quem fecha e reabre o aplicativo recebe o próprio token de volta (pelo nome usado na mesa).
+
+
+4. ORGANIZAÇÃO DAS PASTAS
+
+- mesa-rpg-online\js foi dividida em: nucleo, grupo, rpg e interface.
+- tests: testes automáticos das regras (comando: npm test).
+- _arquivo: pacote .zip antigo, executável 1.0.0, setup.sh e uma cópia repetida dos dados 3D.
+  Nada foi apagado. O aplicativo não usa essa pasta; pode apagá-la se quiser.
+- README atualizado, e os caminhos dos arquivos corrigidos no GEMINI.md.
+
+
+5. O QUE FOI TESTADO
+
+- 12 testes automáticos das regras de jogo.
+- Três participantes conectados neste PC: voz, senha, chat, duas telas ao mesmo tempo, troca de canal,
+  queda e volta do dono, Modo RPG, combate, ficha, névoa e iniciativa.
+- O programa empacotado, com duas janelas: captura da tela real (com e sem som), voz, YouTube e dado 3D.
+
+Ainda não testado: pessoas em internets diferentes, microfone de verdade (usei um simulado) e celular Android
+(só conferi o visual em tela de celular). Faça uma chamada curta com um amigo antes da próxima sessão.
+
+
+6. LIMITAÇÕES
+
+- O grupo só aceita gente nova enquanto o aplicativo do dono estiver aberto.
+- Cada pessoa envia voz e tela direto para as outras. Muita gente assistindo pesa na internet de quem
+  transmite; nesse caso, use 720p 30fps.
+- Transmitir com o som do computador pode devolver a voz da chamada para quem assiste. Se houver eco, desligue essa opção.
+- "Segurar para falar" só funciona com a janela do aplicativo em foco.

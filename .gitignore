@@ -3,6 +3,7 @@ node_modules/
 dist/
 public/
 *.zip
+_arquivo/
 
 # Android / Gradle / Assinaturas
 android/app/build/

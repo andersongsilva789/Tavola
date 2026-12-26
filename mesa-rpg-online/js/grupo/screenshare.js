@@ -45,11 +45,52 @@ window.RPG.screenshare = (function () {
   let localStream = null;
   let localMeta = null;
 
-  // Transmissão sendo exibida no palco (pode ser local ou de um peer remoto)
-  let activeViewer = null; // { peerId, stream, ownerName, qualityLabel, isLocal }
-  // Transmissões anunciadas no mesmo canal que o usuário recolheu para poupar banda
-  let liveBroadcasters = new Map(); // peerId -> { peerId, ownerName, qualityLabel, voiceChannelId }
-  let ocultosPeloUsuario = new Set(); // peerIds que o usuário clicou em "Recolher / Parar de assistir"
+  // Todas as transmissões que chegam até mim, inclusive a minha. Várias pessoas podem transmitir ao mesmo tempo
+  const streams = new Map(); // peerId -> { peerId, stream, ownerName, qualityLabel, voiceChannelId, isLocal }
+  let focoId = ''; // transmissão que está em destaque no palco
+  const anuncios = new Map(); // peerId -> { ownerName, qualityLabel } recebidos por SCREEN_START
+  const ocultosPeloUsuario = new Set(); // peerIds que o usuário parou de assistir para poupar internet
+  const pedidosEm = new Map(); // peerId -> quando pedi a transmissão pela última vez
+
+  function transmissaoEmFoco() {
+    return streams.get(focoId) || null;
+  }
+
+  // Quem está ao vivo e eu posso assistir (mesmo canal, no grupo), com ou sem vídeo chegando
+  function listarTransmissoes() {
+    const lista = Array.from(streams.values());
+    const meuId = RPG.state.peerId;
+    Object.entries(RPG.state.participantes || {}).forEach(([pid, info]) => {
+      if (!info || !info.transmitindoTela || pid === meuId || streams.has(pid)) return;
+      if (RPG.net && !RPG.net.peerPodeOuvirNoCanal(pid)) return;
+      const an = anuncios.get(pid) || {};
+      lista.push({
+        peerId: pid,
+        stream: null,
+        ownerName: String(info.nome || an.ownerName || 'Participante'),
+        qualityLabel: String(info.telaQualidade || an.qualityLabel || ''),
+        isLocal: false,
+        oculta: ocultosPeloUsuario.has(pid)
+      });
+    });
+    return lista;
+  }
+
+  function removerStream(peerId) {
+    streams.delete(peerId);
+    if (focoId !== peerId) return;
+    // Mostra outra transmissão que já esteja chegando, de preferência a de outra pessoa
+    const resto = Array.from(streams.values());
+    const prox = resto.find((s) => !s.isLocal) || resto[0];
+    focoId = prox ? prox.peerId : '';
+  }
+
+  function focarTransmissao(peerId) {
+    if (!streams.has(peerId)) { voltarAssistir(peerId); return; }
+    focoId = peerId;
+    if (RPG.watchYt) RPG.watchYt.selecionarAbaPalco('screen');
+    renderPalcoVideo();
+  }
 
   function carregarPrefs() {
     try {
@@ -88,7 +129,7 @@ window.RPG.screenshare = (function () {
   function contarEspectadoresNoCanal() {
     const participantes = RPG.state.participantes || {};
     const meuId = RPG.state.peerId;
-    const modoDiscord = RPG.state.appMode === 'discord';
+    const modoDiscord = RPG.emGrupo();
     const meuCanal = RPG.state.voiceChannelId || '';
     let count = 0;
     Object.entries(participantes).forEach(([pid, info]) => {
@@ -257,13 +298,10 @@ window.RPG.screenshare = (function () {
       return;
     }
 
-    // No Modo Discord, garante que o usuário esteja em um canal de voz (ou entra no primeiro canal automaticamente)
-    if (RPG.state.appMode === 'discord' && !RPG.state.voiceChannelId && RPG.groups) {
-      const grp = RPG.groups.getGrupoAtivo();
-      const primVoz = grp && grp.channels.find((c) => c.type === 'voice');
-      if (primVoz) {
-        await RPG.groups.entrarCanalVoz(primVoz.id);
-      }
+    // No grupo, a transmissão é do canal de voz: entra em um se ainda não estiver em nenhum
+    if (RPG.emGrupo() && !RPG.state.voiceChannelId && RPG.groups) {
+      await RPG.groups.entrarCanalVoz('');
+      if (!RPG.state.voiceChannelId) return;
     }
 
     const modal = document.getElementById('screenshare-modal');
@@ -294,7 +332,10 @@ window.RPG.screenshare = (function () {
           height: { ideal: preset.height, max: preset.height },
           frameRate: { ideal: preset.fps, max: preset.fps }
         },
+        // Som do jogo/vídeo: sem os filtros de voz e sem devolver as vozes da própria chamada (eco), quando suportado
         audio: comAudio
+          ? { restrictOwnAudio: true, echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+          : false
       });
       return stream;
     };
@@ -340,7 +381,10 @@ window.RPG.screenshare = (function () {
     if (includeAudio) {
       try {
         stream = await capturarTentativa(true);
+        audioFallbackAviso = !stream.getAudioTracks().length;
       } catch (e) {
+        // Cancelar o seletor do navegador não é falha de áudio: não abre o seletor de novo
+        if (!estaNoElectronComCapturer() && e && e.name === 'NotAllowedError') throw e;
         // Fallback automático para vídeo apenas (sem derrubar a transmissão)
         audioFallbackAviso = true;
         stream = await capturarTentativa(false);
@@ -364,7 +408,21 @@ window.RPG.screenshare = (function () {
     return { stream, audioFallbackAviso };
   }
 
+  let iniciando = false;
   async function iniciarTransmissao() {
+    if (iniciando) return;
+    iniciando = true;
+    const btnStart = document.getElementById('ss-btn-start');
+    if (btnStart) btnStart.disabled = true;
+    try {
+      await capturarETransmitir();
+    } finally {
+      iniciando = false;
+      if (btnStart) btnStart.disabled = false;
+    }
+  }
+
+  async function capturarETransmitir() {
     const errEl = document.getElementById('ss-modal-error');
     if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
 
@@ -376,12 +434,19 @@ window.RPG.screenshare = (function () {
       }
 
       fecharModal();
+      // Saiu do canal de voz enquanto escolhia a tela: não transmite para ninguém
+      if (RPG.emGrupo() && !RPG.state.voiceChannelId) {
+        stream.getTracks().forEach((t) => t.stop());
+        notificarMensagemDiscreta('Entre em um canal de voz para transmitir a tela.');
+        return;
+      }
       ativarStreamLocal(stream, preset);
 
       if (audioFallbackAviso) {
         notificarMensagemDiscreta('⚠️ Áudio do sistema indisponível nesta captura — transmitindo apenas vídeo.');
       }
     } catch (err) {
+      if (err && err.name === 'NotAllowedError' && !estaNoElectronComCapturer()) return; // seletor cancelado
       if (errEl) {
         errEl.textContent = '❌ Não foi possível iniciar a transmissão: ' + (err && err.message ? err.message : err);
         errEl.classList.remove('hidden');
@@ -401,7 +466,7 @@ window.RPG.screenshare = (function () {
       kind: 'screen',
       peerId: meuId,
       ownerName,
-      voiceChannelId: RPG.state.appMode === 'discord' ? (RPG.state.voiceChannelId || '') : '',
+      voiceChannelId: RPG.emGrupo() ? (RPG.state.voiceChannelId || '') : '',
       qualityId: p.id,
       qualityLabel: p.label,
       width: p.width,
@@ -413,18 +478,21 @@ window.RPG.screenshare = (function () {
     // Se a janela compartilhada fechar ou o usuário parar pelo sistema, limpa automaticamente
     const vTrack = stream.getVideoTracks()[0];
     if (vTrack) {
+      // Até 30fps prioriza nitidez (texto, mapa); a 60fps prioriza fluidez (jogo, vídeo)
+      try { vTrack.contentHint = p.fps > 30 ? 'motion' : 'detail'; } catch (e) {}
       vTrack.onended = () => {
         pararTransmissao(true);
       };
     }
 
-    activeViewer = {
+    streams.set(meuId, {
       peerId: meuId,
       stream: localStream,
       ownerName,
       qualityLabel: p.label,
       isLocal: true
-    };
+    });
+    if (!transmissaoEmFoco()) focoId = meuId;
 
     if (RPG.net && RPG.net.iniciarTransmissaoTela) {
       RPG.net.iniciarTransmissaoTela(localStream, localMeta);
@@ -448,9 +516,7 @@ window.RPG.screenshare = (function () {
     localStream = null;
     localMeta = null;
 
-    if (activeViewer && activeViewer.isLocal) {
-      activeViewer = null;
-    }
+    Array.from(streams.values()).filter((s) => s.isLocal).forEach((s) => removerStream(s.peerId));
 
     if (estavaAtivo && RPG.net && RPG.net.pararTransmissaoTela) {
       RPG.net.pararTransmissaoTela(notificar);
@@ -463,95 +529,86 @@ window.RPG.screenshare = (function () {
   // ===== RECEBIMENTO E PALCO DE VÍDEO (ESPECTADORES) =====
   function registrarAnuncioRemoto(peerId, meta) {
     if (!peerId || !meta) return;
-    liveBroadcasters.set(peerId, {
-      peerId,
+    anuncios.set(peerId, {
       ownerName: String(meta.ownerName || 'Participante').slice(0, 48),
-      qualityLabel: String(meta.qualityLabel || '720p · 30fps').slice(0, 24),
-      voiceChannelId: String(meta.voiceChannelId || '')
+      qualityLabel: String(meta.qualityLabel || '').slice(0, 24)
     });
-    renderPalcoVideo();
+    // Uma transmissão nova sempre aparece, mesmo que a anterior da mesma pessoa tenha sido recolhida
+    ocultosPeloUsuario.delete(peerId);
+    renderTransmissoes();
   }
 
   function receberStreamRemota(peerId, stream, meta = {}) {
     if (!peerId || !stream) return;
     if (ocultosPeloUsuario.has(peerId)) return;
 
-    const info = {
-      peerId,
-      ownerName: String(meta.ownerName || (RPG.state.participantes[peerId] && RPG.state.participantes[peerId].nome) || 'Participante').slice(0, 48),
-      qualityLabel: String(meta.qualityLabel || '720p · 30fps').slice(0, 24),
-      voiceChannelId: String(meta.voiceChannelId || '')
-    };
-    liveBroadcasters.set(peerId, info);
-
-    activeViewer = {
+    streams.set(peerId, {
       peerId,
       stream,
-      ownerName: info.ownerName,
-      qualityLabel: info.qualityLabel,
+      ownerName: String((RPG.state.participantes[peerId] && RPG.state.participantes[peerId].nome) || meta.ownerName || 'Participante').slice(0, 48),
+      qualityLabel: String(meta.qualityLabel || '').slice(0, 24),
+      voiceChannelId: String(meta.voiceChannelId || ''),
       isLocal: false
-    };
+    });
+    pedidosEm.delete(peerId);
+    // Só assume o palco se nada estiver sendo assistido (ver a própria tela não conta)
+    const foco = transmissaoEmFoco();
+    if (!foco || foco.isLocal) focoId = peerId;
 
     const vTrack = stream.getVideoTracks && stream.getVideoTracks()[0];
     if (vTrack) {
-      vTrack.onended = () => limparStreamRemota(peerId);
+      vTrack.onended = () => {
+        const atual = streams.get(peerId);
+        if (atual && atual.stream === stream) limparStreamRemota(peerId);
+      };
     }
-
     renderPalcoVideo();
   }
 
   function limparStreamRemota(peerId) {
     if (!peerId) return;
-    liveBroadcasters.delete(peerId);
-    ocultosPeloUsuario.delete(peerId);
-    if (activeViewer && !activeViewer.isLocal && activeViewer.peerId === peerId) {
-      activeViewer = null;
+    const info = RPG.state.participantes[peerId];
+    if (!info || !info.transmitindoTela) {
+      anuncios.delete(peerId);
+      ocultosPeloUsuario.delete(peerId);
     }
+    if (streams.has(peerId) && !streams.get(peerId).isLocal) removerStream(peerId);
     renderPalcoVideo();
   }
 
-  function aoTrocarCanalVoz(novoCanalId) {
-    // No Modo Discord, trocar ou sair do canal de voz encerra a transmissão própria e limpa transmissão de outro canal
-    if (RPG.state.appMode === 'discord') {
-      if (localStream) {
-        pararTransmissao(true);
-      }
-      if (activeViewer && !activeViewer.isLocal) {
-        const info = liveBroadcasters.get(activeViewer.peerId);
-        const canalRemoto = (info && info.voiceChannelId)
-          || (RPG.state.participantes[activeViewer.peerId] && RPG.state.participantes[activeViewer.peerId].voiceChannelId)
-          || '';
-        if (!novoCanalId || canalRemoto !== novoCanalId) {
-          activeViewer = null;
-        }
-      }
-      ocultosPeloUsuario.clear();
-    }
+  function aoTrocarCanalVoz() {
+    // No grupo, trocar ou sair do canal de voz encerra a transmissão própria e as que vinham do outro canal
+    if (!RPG.emGrupo()) return;
+    if (localStream) pararTransmissao(true);
+    ocultosPeloUsuario.clear();
+    anuncios.clear();
+    Array.from(streams.keys()).forEach(removerStream);
     renderPalcoVideo();
   }
 
   function recolherTransmissaoAtual() {
-    if (!activeViewer) return;
-    if (activeViewer.isLocal) {
+    const atual = transmissaoEmFoco();
+    if (!atual) return;
+    if (atual.isLocal) {
       pararTransmissao(true);
       return;
     }
-    const alvoPeer = activeViewer.peerId;
-    ocultosPeloUsuario.add(alvoPeer);
-    activeViewer = null;
-    if (RPG.net && RPG.net.pararDeAssistirTela) {
-      RPG.net.pararDeAssistirTela(alvoPeer);
-    }
+    ocultosPeloUsuario.add(atual.peerId);
+    removerStream(atual.peerId);
+    if (RPG.net && RPG.net.pararDeAssistirTela) RPG.net.pararDeAssistirTela(atual.peerId);
     renderPalcoVideo();
   }
 
   function voltarAssistir(peerId) {
     if (!peerId) return;
     ocultosPeloUsuario.delete(peerId);
+    focoId = peerId;
+    pedidosEm.set(peerId, Date.now());
     if (RPG.net && RPG.net.solicitarAssistirTela) {
       RPG.net.solicitarAssistirTela(peerId);
     }
     renderPalcoVideo();
+    setTimeout(renderTransmissoes, 8200);
   }
 
   function aplicarVolumeNoVideo(videoEl, isLocal) {
@@ -591,19 +648,55 @@ window.RPG.screenshare = (function () {
       if (elSl) elSl.value = String(prefs.viewerVolume);
       if (elLbl) elLbl.textContent = prefs.viewerMuted ? 'Mudo' : `${prefs.viewerVolume}%`;
       if (elBtn) elBtn.textContent = (prefs.viewerMuted || prefs.viewerVolume === 0) ? '🔇' : '🔊';
-      if (elVid && activeViewer) aplicarVolumeNoVideo(elVid, activeViewer.isLocal);
+      const emFoco = transmissaoEmFoco();
+      if (elVid && emFoco) aplicarVolumeNoVideo(elVid, emFoco.isLocal);
     });
   }
 
-  function encontrarTransmissaoOcultaDisponivel() {
-    const modoDiscord = RPG.state.appMode === 'discord';
-    const meuCanal = RPG.state.voiceChannelId || '';
-    for (const [pid, info] of liveBroadcasters.entries()) {
-      if (!ocultosPeloUsuario.has(pid)) continue;
-      if (modoDiscord && (!meuCanal || info.voiceChannelId !== meuCanal)) continue;
-      return info;
-    }
-    return null;
+  // Faixa com todas as transmissões ao vivo: miniatura, nome e clique para trocar
+  function renderTransmissoes() {
+    const lista = listarTransmissoes();
+    const emFoco = transmissaoEmFoco();
+    ['dc-live-strip', 'rpg-live-strip'].forEach((id) => {
+      const faixa = document.getElementById(id);
+      if (!faixa) return;
+      const visivel = lista.length > (emFoco ? 1 : 0);
+      faixa.classList.toggle('hidden', !visivel);
+      const usados = new Set();
+      if (visivel) {
+        lista.forEach((t) => {
+          usados.add(t.peerId);
+          let card = Array.from(faixa.children).find((c) => c.dataset.livePeer === t.peerId);
+          if (!card) {
+            card = document.createElement('button');
+            card.type = 'button';
+            card.className = 'live-card';
+            card.dataset.livePeer = t.peerId;
+            card.innerHTML = '<span class="live-card-thumb"><video muted autoplay playsinline></video><span class="live-card-ico">🖥️</span></span><span class="live-card-name"></span><span class="live-card-sub"></span>';
+            card.onclick = () => focarTransmissao(t.peerId);
+            faixa.appendChild(card);
+          }
+          const vid = card.querySelector('video');
+          if (vid.srcObject !== t.stream) {
+            vid.srcObject = t.stream;
+            vid.muted = true;
+            if (t.stream) vid.play().catch(() => {});
+          }
+          card.classList.toggle('ativo', !!emFoco && emFoco.peerId === t.peerId);
+          card.classList.toggle('sem-video', !t.stream);
+          card.querySelector('.live-card-name').textContent = t.ownerName + (t.isLocal ? ' (você)' : '');
+          const esperando = !t.stream && !t.oculta && Date.now() - (pedidosEm.get(t.peerId) || 0) < 8000;
+          card.querySelector('.live-card-sub').textContent = t.stream ? '● AO VIVO' : esperando ? '⏳ Conectando...' : '▶ Assistir';
+          card.title = t.stream ? `Ver a tela de ${t.ownerName}` : `Começar a assistir ${t.ownerName}`;
+        });
+      }
+      Array.from(faixa.children).forEach((c) => {
+        if (usados.has(c.dataset.livePeer)) return;
+        const v = c.querySelector('video');
+        if (v) v.srcObject = null;
+        c.remove();
+      });
+    });
   }
 
   function renderPalcoVideo() {
@@ -614,25 +707,20 @@ window.RPG.screenshare = (function () {
     const dcQual = document.getElementById('dc-screen-quality');
     const dcVolWrap = document.getElementById('dc-screen-vol-wrap');
     const dcHideBtn = document.getElementById('dc-screen-hide');
-    const rejoinBar = document.getElementById('dc-screen-rejoin-bar');
-    const rejoinTxt = document.getElementById('dc-screen-rejoin-text');
-    const rejoinBtn = document.getElementById('dc-screen-rejoin-btn');
 
     const rpgViewer = document.getElementById('rpg-screen-viewer');
     const rpgVideo = document.getElementById('rpg-screen-video');
     const rpgOwner = document.getElementById('rpg-screen-owner');
     const rpgQual = document.getElementById('rpg-screen-quality');
     const rpgVolWrap = document.getElementById('rpg-screen-vol-wrap');
-    const rpgRejoinBtn = document.getElementById('btn-rpg-screen-rejoin');
 
     const modoDiscord = RPG.state.appMode === 'discord';
-    const oculta = encontrarTransmissaoOcultaDisponivel();
+    const activeViewer = transmissaoEmFoco();
 
     if (activeViewer && activeViewer.stream) {
       // Modo Discord: exibe no palco central
       if (placeholder) placeholder.classList.add('hidden');
       if (stageWrap) stageWrap.classList.remove('hidden');
-      if (rejoinBar) rejoinBar.classList.add('hidden');
 
       if (dcOwner) dcOwner.textContent = activeViewer.ownerName + (activeViewer.isLocal ? ' (sua tela)' : '');
       if (dcQual) dcQual.textContent = activeViewer.qualityLabel;
@@ -645,6 +733,8 @@ window.RPG.screenshare = (function () {
         if (dcVideo.srcObject !== activeViewer.stream) dcVideo.srcObject = activeViewer.stream;
         aplicarVolumeNoVideo(dcVideo, activeViewer.isLocal);
         dcVideo.play().catch(() => {});
+      } else if (dcVideo && dcVideo.srcObject) {
+        dcVideo.srcObject = null; // a mesma transmissão está no outro visualizador: evita som dobrado
       }
 
       // Modo RPG: exibe no visualizador compacto flutuante quando não está no Modo Discord
@@ -654,12 +744,13 @@ window.RPG.screenshare = (function () {
           if (rpgVideo.srcObject !== activeViewer.stream) rpgVideo.srcObject = activeViewer.stream;
           aplicarVolumeNoVideo(rpgVideo, activeViewer.isLocal);
           rpgVideo.play().catch(() => {});
+        } else if (rpgVideo && rpgVideo.srcObject) {
+          rpgVideo.srcObject = null;
         }
       }
       if (rpgOwner) rpgOwner.textContent = activeViewer.ownerName + (activeViewer.isLocal ? ' (sua tela)' : '');
       if (rpgQual) rpgQual.textContent = activeViewer.qualityLabel;
       if (rpgVolWrap) rpgVolWrap.classList.toggle('hidden', !!activeViewer.isLocal);
-      if (rpgRejoinBtn) rpgRejoinBtn.classList.add('hidden');
     } else {
       if (stageWrap) stageWrap.classList.add('hidden');
       if (placeholder) placeholder.classList.remove('hidden');
@@ -668,22 +759,9 @@ window.RPG.screenshare = (function () {
       if (rpgViewer) rpgViewer.classList.add('hidden');
       if (rpgVideo && rpgVideo.srcObject) rpgVideo.srcObject = null;
 
-      if (rejoinBar) {
-        rejoinBar.classList.toggle('hidden', !oculta);
-        if (oculta && rejoinTxt && rejoinBtn) {
-          rejoinTxt.textContent = `🔴 ${oculta.ownerName} está AO VIVO (${oculta.qualityLabel})`;
-          rejoinBtn.onclick = () => voltarAssistir(oculta.peerId);
-        }
-      }
-      if (rpgRejoinBtn) {
-        rpgRejoinBtn.classList.toggle('hidden', !oculta || modoDiscord);
-        if (oculta) {
-          rpgRejoinBtn.textContent = `🔴 Assistir ${oculta.ownerName}`;
-          rpgRejoinBtn.onclick = () => voltarAssistir(oculta.peerId);
-        }
-      }
     }
 
+    renderTransmissoes();
     atualizarBotoesTransmissao();
     atualizarControlesVolumeViewer();
     if (RPG.watchYt && RPG.watchYt.sincronizarPalcoCompartilhado) {
@@ -704,13 +782,8 @@ window.RPG.screenshare = (function () {
   }
 
   function notificarMensagemDiscreta(txt) {
-    if (RPG.state.appMode === 'discord' && RPG.groups && RPG.groups.registrarMensagemCanal) {
-      RPG.groups.registrarMensagemCanal({
-        channelId: RPG.groups.getCanalTextoAtivoId(),
-        autor: '🖥️ Transmissão',
-        texto: txt,
-        sistema: true
-      }, false);
+    if (RPG.state.appMode === 'discord' && RPG.groups) {
+      RPG.groups.avisoSistema(txt, '🖥️ Transmissão');
     } else if (RPG.logSistema) {
       RPG.logSistema(txt);
     }
@@ -818,6 +891,9 @@ window.RPG.screenshare = (function () {
     limparStreamRemota,
     aoTrocarCanalVoz,
     recolherTransmissaoAtual,
+    focarTransmissao,
+    listarTransmissoes,
+    renderTransmissoes,
     voltarAssistir,
     aplicarDispositivoSaida,
     renderPalcoVideo,
@@ -825,7 +901,7 @@ window.RPG.screenshare = (function () {
     estaTransmitindo: () => !!localStream,
     podeTransmitirNesteDispositivo,
     getLocalMeta: () => localMeta ? Object.assign({}, localMeta) : null,
-    getActiveViewer: () => activeViewer ? Object.assign({}, activeViewer) : null,
+    getActiveViewer: () => (transmissaoEmFoco() ? Object.assign({}, transmissaoEmFoco()) : null),
     getPrefs: () => Object.assign({}, prefs),
     setQualityParaTeste: (q) => {
       if (PRESETS[q]) { prefs.quality = q; salvarPrefs(); renderPresetsModal(); }

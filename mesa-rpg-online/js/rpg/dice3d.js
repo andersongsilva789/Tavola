@@ -230,7 +230,10 @@ window.RPG.dice3d = (function () {
     const rolls = Array.isArray(rollData.rolls) && rollData.rolls.length ? rollData.rolls : [rollData.total];
     const visiveis = rolls.slice(0, 8);
     const extras = rolls.length - visiveis.length;
-    const lados = Number(rollData.lados) || 20;
+    // Rolagens mistas (1d8+1d6) mostram o tipo certo em cada dado
+    const lidos = RPG.parsearFormula(rollData.formula);
+    const ladosPorDado = [];
+    if (lidos) lidos.partes.forEach((p) => { for (let i = 0; i < p.qtd; i++) ladosPorDado.push(p.lados); });
 
     fb.innerHTML = visiveis.map((val, idx) => {
       const clsExtra = rollData.critTipo === 'crit'
@@ -242,7 +245,7 @@ window.RPG.dice3d = (function () {
             : '';
       return `
         <div class="die2d-cube${clsExtra}" style="animation-delay:${idx * 55}ms;">
-          <span class="die2d-sides">d${lados}</span>
+          <span class="die2d-sides">d${ladosPorDado[idx] || Number(rollData.lados) || 20}</span>
           <strong class="die2d-val">${esc(val)}</strong>
         </div>
       `;

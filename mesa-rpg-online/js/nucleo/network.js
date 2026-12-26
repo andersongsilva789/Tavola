@@ -2,15 +2,22 @@ window.RPG = window.RPG || {};
 
 window.RPG.net = (function () {
   const peerDisponivel = typeof Peer !== 'undefined';
-  const peer = peerDisponivel
-    ? new Peer({
-      config: {
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' }
-        ]
+  // STUN descobre o IP público; TURN retransmite quando o roteador bloqueia a conexão direta.
+  // São os servidores públicos do próprio PeerJS (os mesmos usados por padrão pela biblioteca).
+  const CONFIG_WEBRTC = {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      {
+        urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'],
+        username: 'peerjs',
+        credential: 'peerjsp'
       }
-    })
+    ],
+    sdpSemantics: 'unified-plan'
+  };
+  const peer = peerDisponivel
+    ? new Peer({ config: CONFIG_WEBRTC })
     : { id: null, on: () => {}, connect: () => null, call: () => null };
 
   const conexoes = new Map();
@@ -31,11 +38,19 @@ window.RPG.net = (function () {
   const peersAprovados = new Set(); // peers já aprovados pelo Mestre na sessão atual
   let groupHostPeer = null; // Peer auxiliar opcional para hospedar grupo pelo código amigável (mesa-v2-rpg-xxxx)
   let groupHostPeerIdAtivo = '';
+  let grupoHostTimer = null;
+  let grupoHostTentativas = 0;
   let meuVoiceChannelId = '';
+  let hostPeerIdReal = ''; // no grupo, o Mestre atende por um código fixo, mas fala e transmite pelo ID real dele
+  let conexaoAguardandoId = ''; // destino pedido antes de a rede P2P ficar pronta
+  let senhaRecusadaAgora = false;
+  const chamadasVozPendentes = new Map(); // peerId -> { call, em }
+  const ESPERA_CHAMADA_MS = 15000;
 
   const PEER_VOL_STORAGE_KEY = 'rpg_peer_volumes';
   const HEARTBEAT_INTERVAL_MS = 5000;
   const HEARTBEAT_STALE_MS = 15000;
+  const HEARTBEAT_MORTO_MS = 45000;
   const RECONNECT_BACKOFFS = [2000, 4000, 8000, 15000, 15000];
 
   let peerVolumes = {};
@@ -49,6 +64,10 @@ window.RPG.net = (function () {
 
   let meuStream = null;
   let mutado = false;
+  let ensurdecido = false;
+  let mutadoAntesDeEnsurdecer = false;
+  let semMicrofone = false; // entrou na voz só para ouvir (microfone ausente ou bloqueado)
+  let entrandoNaVoz = null;
   let audioCtx = null;
   let mestrePeerId = null;
   let conectandoTimer = null;
@@ -57,6 +76,7 @@ window.RPG.net = (function () {
   let desconexaoIntencional = false;
   let reconectando = false;
   let tentativaReconexao = 0;
+  let salaConfirmada = false; // true depois que o Mestre aceitou a entrada (SALA recebida)
   let reconectarTimer = null;
   let reconectarTimeout = null;
   let signalReconnectTimer = null;
@@ -89,10 +109,16 @@ window.RPG.net = (function () {
   }
 
   function peerPodeOuvirNoCanal(peerId) {
-    if (RPG.state.appMode !== 'discord') return true;
+    if (!RPG.emGrupo()) return true;
     if (!meuVoiceChannelId) return false;
     const info = RPG.state.participantes && RPG.state.participantes[peerId];
     return !!(info && info.naVoz && info.voiceChannelId && info.voiceChannelId === meuVoiceChannelId);
+  }
+
+  // Já está na mesma conversa de voz que eu?
+  function peerNaMinhaConversa(peerId) {
+    const info = RPG.state.participantes && RPG.state.participantes[peerId];
+    return !!(info && info.naVoz) && peerPodeOuvirNoCanal(peerId);
   }
 
   function aplicarGanhoPeer(peerId) {
@@ -100,7 +126,7 @@ window.RPG.net = (function () {
     if (!entry) return;
     const pref = obterPrefVolumePeer(peerId);
     const mesmoCanal = peerPodeOuvirNoCanal(peerId);
-    const efetivoMudo = !mesmoCanal || !!pref.muted;
+    const efetivoMudo = ensurdecido || !mesmoCanal || !!pref.muted;
     const ganho = efetivoMudo ? 0 : Math.max(0, Math.min(2, pref.volume / 100));
     if (entry.usandoGain && entry.gainNode) {
       try {
@@ -117,25 +143,65 @@ window.RPG.net = (function () {
   }
 
   function definirCanalVoz(channelId) {
-    meuVoiceChannelId = String(channelId || '');
-    RPG.state.voiceChannelId = meuVoiceChannelId;
-    audiosRemotos.forEach((_, pid) => aplicarGanhoPeer(pid));
-    if (RPG.screenshare && RPG.screenshare.aoTrocarCanalVoz) {
-      RPG.screenshare.aoTrocarCanalVoz(meuVoiceChannelId);
+    const novo = String(channelId || '');
+    if (novo === meuVoiceChannelId) {
+      atualizarMeuStatus();
+      sincronizarChamadasVoz();
+      return;
     }
+    // Encerra a transmissão própria enquanto o canal antigo ainda vale, para avisar quem assistia
+    if (RPG.screenshare && RPG.screenshare.aoTrocarCanalVoz) {
+      RPG.screenshare.aoTrocarCanalVoz(novo);
+    }
+    meuVoiceChannelId = novo;
+    RPG.state.voiceChannelId = novo;
+    audiosRemotos.forEach((_, pid) => aplicarGanhoPeer(pid));
     if (RPG.watchYt && RPG.watchYt.aoTrocarCanalVoz) {
-      RPG.watchYt.aoTrocarCanalVoz(meuVoiceChannelId);
+      RPG.watchYt.aoTrocarCanalVoz(novo);
     }
     // Encerra chamadas de tela recebidas de peers que ficaram em outro canal
     Array.from(chamadasTelaEntrada.keys()).forEach((pid) => {
-      if (!peerPodeOuvirNoCanal(pid)) {
-        try { chamadasTelaEntrada.get(pid).close(); } catch (e) {}
-        chamadasTelaEntrada.delete(pid);
-      }
+      if (!peerPodeOuvirNoCanal(pid)) encerrarTelaRecebida(pid);
     });
     atualizarMeuStatus();
     sincronizarChamadasVoz();
     sincronizarChamadasTela();
+    if (RPG.screenshare) RPG.screenshare.renderPalcoVideo();
+  }
+
+  function encerrarTelaRecebida(pid) {
+    const call = chamadasTelaEntrada.get(pid);
+    if (call) {
+      chamadasTelaEntrada.delete(pid);
+      try { call.close(); } catch (e) {}
+    }
+    if (RPG.screenshare && RPG.screenshare.limparStreamRemota) RPG.screenshare.limparStreamRemota(pid);
+  }
+
+  // Aceita apenas imagens de avatar inteiras: cortar o texto pela metade gera imagem quebrada
+  function limparAvatar(valor) {
+    const a = String(valor || '');
+    return a.length <= 200000 && /^(data:image\/(png|jpeg|webp|gif);base64,|https:\/\/)/i.test(a) ? a : '';
+  }
+
+  // Monta a ficha pública de um participante a partir do que ele enviou, sem confiar em nada
+  function montarParticipante(pacote, nomePadrao = 'Jogador') {
+    return {
+      nome: String(pacote.nome || nomePadrao).slice(0, 60),
+      naVoz: !!pacote.naVoz,
+      mutado: !!pacote.mutado,
+      ensurdecido: !!pacote.ensurdecido,
+      semMicrofone: !!pacote.semMicrofone,
+      voiceChannelId: String(pacote.voiceChannelId || '').slice(0, 48),
+      avatar: limparAvatar(pacote.avatar),
+      transmitindoTela: !!pacote.transmitindoTela,
+      telaQualidade: String(pacote.telaQualidade || '').slice(0, 30)
+    };
+  }
+
+  // Situação da conexão com o grupo, mostrada no topo da tela do Discord
+  function avisarStatusGrupo(tipo, texto = '') {
+    if (RPG.groups && RPG.groups.definirStatusConexao) RPG.groups.definirStatusConexao(tipo, texto);
   }
 
   function definirVolumePeer(peerId, volumePct, mutedOpt) {
@@ -180,7 +246,8 @@ window.RPG.net = (function () {
   }
 
   function calcularInfoLatencia(peerId) {
-    const m = metricasRede.get(peerId);
+    const m = metricasRede.get(peerId)
+      || (peerId && peerId === hostPeerIdReal ? metricasRede.get(mestrePeerId) : null);
     if (!m) return null;
     const agora = Date.now();
     const semResp = m.stale || (m.lastPongAt && (agora - m.lastPongAt) > HEARTBEAT_STALE_MS);
@@ -201,18 +268,20 @@ window.RPG.net = (function () {
       if (m.lastPongAt && (Date.now() - m.lastPongAt) > HEARTBEAT_STALE_MS) {
         m.stale = true;
       }
-      const badge = document.querySelector(`#part-${CSS.escape(pid)} .ping-badge`);
-      if (!badge) return;
       const info = calcularInfoLatencia(pid);
       if (!info) return;
-      badge.textContent = info.texto;
-      badge.className = `ping-badge ${info.classe}`;
-      badge.title = info.titulo;
+      const idVisivel = CSS.escape(pid === mestrePeerId && hostPeerIdReal ? hostPeerIdReal : pid);
+      document.querySelectorAll(`#part-${idVisivel} .ping-badge, [data-voice-peer-id="${idVisivel}"] .ping-badge, [data-stage-peer-id="${idVisivel}"] .ping-badge`).forEach((badge) => {
+        badge.textContent = info.texto;
+        badge.className = `ping-badge ${info.classe}`;
+        badge.title = info.titulo;
+      });
     });
     atualizarStatusConexao();
   }
 
   function atualizarBannerReconexao(visivel, texto = '', ehErro = false) {
+    if (visivel && RPG.emGrupo()) avisarStatusGrupo(ehErro ? 'erro' : 'reconectando', texto);
     const box = document.getElementById('reconnect-banner');
     const txt = document.getElementById('reconnect-text');
     if (!box) return;
@@ -240,7 +309,7 @@ window.RPG.net = (function () {
     let removeu = false;
     Object.entries(RPG.state.participantes || {}).forEach(([pid, info]) => {
       if (pid === novoPeerId || pid === peer.id) return;
-      if (normalizarNomePeer(info && info.nome) !== chave) return;
+      if (pendentesConexoes.has(pid) || normalizarNomePeer(info && info.nome) !== chave) return;
       const connExist = conexoes.get(pid);
       if (!connExist || !connExist.open) {
         conexoes.delete(pid);
@@ -277,7 +346,7 @@ window.RPG.net = (function () {
     if (!el) return;
     const qtd = conexoes.size;
     if (reconectando && !RPG.state.souMestre) {
-      el.textContent = `🟡 Conexão oscilou — reconectando (${tentativaReconexao}/${RECONNECT_BACKOFFS.length})...`;
+      el.textContent = `🟡 Reconectando (tentativa ${tentativaReconexao})...`;
       return;
     }
     if (qtd === 0) {
@@ -318,9 +387,28 @@ window.RPG.net = (function () {
     return info ? info.src : null;
   }
 
+  let arrastandoVolume = false;
+  let renderAdiado = false;
+  document.addEventListener('pointerdown', (e) => {
+    if (e.target && e.target.classList && e.target.classList.contains('peer-vol-slider')) arrastandoVolume = true;
+  }, true);
+  const soltarVolume = () => {
+    if (!arrastandoVolume) return;
+    arrastandoVolume = false;
+    if (renderAdiado) { renderAdiado = false; setTimeout(renderizarParticipantes, 0); }
+  };
+  function adiarRenderSeArrastando() {
+    if (arrastandoVolume) renderAdiado = true;
+    return arrastandoVolume;
+  }
+  document.addEventListener('pointerup', soltarVolume, true);
+  document.addEventListener('pointercancel', soltarVolume, true);
+
   function renderizarParticipantes() {
     const lista = document.getElementById('lista-participantes');
     if (!lista) return;
+    // Não recria a lista enquanto alguém arrasta um controle de volume (o controle sumiria da mão)
+    if (adiarRenderSeArrastando()) return;
     lista.innerHTML = '';
     Object.entries(RPG.state.participantes).forEach(([id, info]) => {
       const ehLocal = (peer.id && id === peer.id) || (RPG.state.peerId && id === RPG.state.peerId);
@@ -331,8 +419,8 @@ window.RPG.net = (function () {
       const topRow = document.createElement('div');
       topRow.className = 'participante-top';
 
-      const inicial = (info.nome || '?')[0].toUpperCase();
-      const icone = !info.naVoz ? '💤' : info.mutado ? '🔇' : '🎙️';
+      const inicial = (String(info.nome || '').trim()[0] || '?').toUpperCase();
+      const icone = !info.naVoz ? '💤' : info.ensurdecido ? '🙉' : info.semMicrofone ? '👂' : info.mutado ? '🔇' : '🎙️';
 
       const avatarEl = document.createElement('div');
       avatarEl.className = 'avatar';
@@ -362,7 +450,7 @@ window.RPG.net = (function () {
       }
 
       // Selo de latência (ms) para peers com canal direto (no Host: todos remotos; no Jogador: o Mestre)
-      if (!ehLocal && (conexoes.has(id) || metricasRede.has(id))) {
+      if (!ehLocal && (conexoes.has(id) || metricasRede.has(id) || id === hostPeerIdReal)) {
         const lat = calcularInfoLatencia(id) || { texto: '···', classe: 'lat-wait', titulo: 'Medindo latência...' };
         const pingSpan = document.createElement('span');
         pingSpan.className = `ping-badge ${lat.classe}`;
@@ -433,6 +521,7 @@ window.RPG.net = (function () {
       RPG.groups.renderPalcoParticipantes();
       RPG.groups.renderFooterPerfil();
     }
+    if (RPG.screenshare && RPG.screenshare.renderTransmissoes) RPG.screenshare.renderTransmissoes();
   }
 
   function enviarParaTodos(pacote, ignorarPeerId = null) {
@@ -472,9 +561,11 @@ window.RPG.net = (function () {
     RPG.logSistema('Participante removido da sala.');
   }
 
-  function enviarEstadoInicialParaConn(conn) {
+  // Tabuleiro, névoa, iniciativa, retratos e trilha
+  function enviarMesaParaConn(conn) {
     if (!conn || !conn.open) return;
     const temMapaCustom = !RPG.state.mapaPresetId && !!RPG.state.mapaDataUrl;
+    if (RPG.permissions) RPG.permissions.devolverTokensAosDonos();
     conn.send({
       tipo: 'VTT_SYNC',
       tokens: RPG.state.tokens,
@@ -485,8 +576,7 @@ window.RPG.net = (function () {
       iniciativaRodada: RPG.state.iniciativaRodada || 1,
       battleMode: !!RPG.state.battleMode,
       mapaPresetId: RPG.state.mapaPresetId || null,
-      temMapaCustom,
-      audio: RPG.state.audio
+      temMapaCustom
     });
     if (temMapaCustom) enviarImagemEmChunks('mapa', RPG.state.mapaDataUrl, '', conn);
     // Envia retratos de tokens em uso via chunks de 16KB (fora do VTT_SYNC)
@@ -500,20 +590,36 @@ window.RPG.net = (function () {
         enviarImagemEmChunks('token_img', RPG.state.tokenImages[h], h, conn);
       }
     });
+  }
+
+  function enviarEstadoInicialParaConn(conn) {
+    if (!conn || !conn.open) return;
+    if (RPG.emGrupo() && RPG.groups) {
+      const snap = RPG.groups.obterSnapshotGrupo();
+      if (snap) conn.send({ tipo: 'GROUP_SYNC', group: snap });
+      const hist = RPG.groups.obterHistoricoMensagens ? RPG.groups.obterHistoricoMensagens() : null;
+      if (hist && hist.length) conn.send({ tipo: 'GROUP_HISTORY', msgs: hist });
+      conn.send({ tipo: 'RPG_MODE', ativo: !!RPG.state.modoRpgGrupo });
+    }
+    // No grupo, a mesa só é enviada quando o dono ativa o Modo RPG
+    if (!RPG.emGrupo() || RPG.state.modoRpgGrupo) enviarMesaParaConn(conn);
+
+    conn.send({ tipo: 'AUDIO_STATE', audio: RPG.audio && RPG.audio.obterEstadoParaEnvio ? RPG.audio.obterEstadoParaEnvio() : RPG.state.audio });
     if (RPG.state.audio && RPG.state.audio.modo === 'local' && RPG.audio) {
       const pl = RPG.audio.getLocalPayload();
       if (pl) enviarAudioEmChunks(pl, conn);
     }
-    if (RPG.state.appMode === 'discord' && RPG.groups && RPG.groups.obterSnapshotGrupo) {
-      const snap = RPG.groups.obterSnapshotGrupo();
-      if (snap) conn.send({ tipo: 'GROUP_SYNC', group: snap });
-    }
-    if (RPG.watchYt && RPG.watchYt.obterSnapshot) {
+    if (!RPG.emGrupo() && RPG.watchYt && RPG.watchYt.obterSnapshot) {
       const wtSnap = RPG.watchYt.obterSnapshot();
       if (wtSnap && wtSnap.open && wtSnap.videoId) {
         conn.send(Object.assign({ tipo: 'YT_LOAD' }, wtSnap));
       }
     }
+  }
+
+  function enviarMesaParaTodos() {
+    if (!RPG.state.souMestre) return;
+    conexoes.forEach((conn) => enviarMesaParaConn(conn));
   }
 
   function sincronizarEstadoCompletoParaTodos() {
@@ -557,6 +663,7 @@ window.RPG.net = (function () {
     atualizarStatusConexao();
     enviarEstadoInicialParaConn(conn);
     propagarSala();
+    if (conn.open) conn.send({ tipo: 'STATUS_REQ' });
     setTimeout(() => { if (conn.open) conn.send({ tipo: 'NET_PING', ts: Date.now() }); }, 400);
     RPG.logSistema(ehReconexao ? `🔄 ${status.nome} reconectou à sala! Estado sincronizado.` : `✅ ${status.nome} entrou na sala!`);
   }
@@ -640,26 +747,46 @@ window.RPG.net = (function () {
   }
 
   function propagarSala() {
-    enviarParaTodos({ tipo: 'SALA', participantes: RPG.state.participantes });
+    enviarParaTodos({ tipo: 'SALA', participantes: RPG.state.participantes, hostId: peer.id || '' });
+    if (RPG.permissions && (!RPG.emGrupo() || RPG.state.modoRpgGrupo)) RPG.permissions.devolverTokensAosDonos();
+    aplicarMudancaParticipantes();
+  }
+
+  // Atualiza tela, volumes e chamadas depois de qualquer mudança em quem está na sala
+  function aplicarMudancaParticipantes() {
     renderizarParticipantes();
     audiosRemotos.forEach((_, pid) => aplicarGanhoPeer(pid));
+    Array.from(chamadasTelaEntrada.keys()).forEach((pid) => {
+      const info = RPG.state.participantes[pid];
+      const call = chamadasTelaEntrada.get(pid);
+      // O vídeo pode chegar antes do aviso "ao vivo": só encerra se o aviso já veio e depois sumiu
+      if (info && info.transmitindoTela) call.anunciada = true;
+      if (!info || (call.anunciada && !info.transmitindoTela) || !peerPodeOuvirNoCanal(pid)) encerrarTelaRecebida(pid);
+    });
+    processarChamadasPendentes();
     sincronizarChamadasVoz();
     sincronizarChamadasTela();
+  }
+
+  function montarMeuStatus() {
+    const prof = RPG.profile ? RPG.profile.getProfile() : null;
+    return {
+      nome: RPG.getNome(),
+      naVoz: !!meuStream,
+      mutado,
+      ensurdecido,
+      semMicrofone: !!meuStream && semMicrofone,
+      voiceChannelId: RPG.emGrupo() ? meuVoiceChannelId : '',
+      avatar: limparAvatar(prof && prof.avatarDataUrl),
+      transmitindoTela: !!minhaTelaStream,
+      telaQualidade: minhaTelaMeta ? (minhaTelaMeta.qualityLabel || '') : ''
+    };
   }
 
   function atualizarMeuStatus() {
     const meuId = peer.id || RPG.state.peerId;
     if (!meuId) return;
-    const prof = RPG.profile ? RPG.profile.getProfile() : null;
-    const st = {
-      nome: RPG.getNome(),
-      naVoz: !!meuStream,
-      mutado,
-      voiceChannelId: RPG.state.appMode === 'discord' ? meuVoiceChannelId : '',
-      avatar: (prof && prof.avatarDataUrl) ? prof.avatarDataUrl : '',
-      transmitindoTela: !!minhaTelaStream,
-      telaQualidade: minhaTelaMeta ? (minhaTelaMeta.qualityLabel || '') : ''
-    };
+    const st = montarMeuStatus();
     RPG.state.participantes[meuId] = st;
     if (RPG.state.souMestre) propagarSala();
     else {
@@ -674,12 +801,14 @@ window.RPG.net = (function () {
 
     // Gate de autenticação de Grupo com senha (nunca recebe senha em texto puro — apenas prova criptográfica PBKDF2 + nonce)
     if (RPG.state.souMestre && peerRemetente && pendentesAuthGrupo.has(peerRemetente)) {
-      if (pacote.tipo !== 'GROUP_AUTH_RESPONSE') return;
       const pendAuth = pendentesAuthGrupo.get(peerRemetente);
+      if (pacote.tipo !== 'GROUP_AUTH_RESPONSE' || pendAuth.verificando || pendAuth.conn !== connOrigem) return;
+      pendAuth.verificando = true;
       const grupoAtivo = RPG.groups ? RPG.groups.getGrupoAtivo() : null;
       const storedHash = grupoAtivo && grupoAtivo.passwordRecord ? grupoAtivo.passwordRecord.hash : '';
       const ok = !!(storedHash && RPG.security && await RPG.security.verifyAuthProof(storedHash, pendAuth.nonce, pacote.proof));
       pendentesAuthGrupo.delete(peerRemetente);
+      if (!connOrigem.open) return;
 
       if (!ok) {
         if (connOrigem && connOrigem.open) {
@@ -695,15 +824,9 @@ window.RPG.net = (function () {
       conexoes.set(peerRemetente, connOrigem);
       peersAprovados.add(peerRemetente);
       metricasRede.set(peerRemetente, { rtt: null, lastPongAt: Date.now(), stale: false });
-      const nomeLimpo = String(pacote.nome || 'Membro').slice(0, 60);
-      limparParticipanteOrfaoPorNome(nomeLimpo, peerRemetente);
-      RPG.state.participantes[peerRemetente] = {
-        nome: nomeLimpo,
-        naVoz: !!pacote.naVoz,
-        mutado: !!pacote.mutado,
-        voiceChannelId: String(pacote.voiceChannelId || '').slice(0, 48),
-        avatar: String(pacote.avatar || '').slice(0, 60000)
-      };
+      const novoMembro = montarParticipante(pacote, 'Membro');
+      limparParticipanteOrfaoPorNome(novoMembro.nome, peerRemetente);
+      RPG.state.participantes[peerRemetente] = novoMembro;
       atualizarStatusConexao();
       enviarEstadoInicialParaConn(connOrigem);
       propagarSala();
@@ -715,13 +838,7 @@ window.RPG.net = (function () {
     if (RPG.state.souMestre && peerRemetente && pendentesConexoes.has(peerRemetente)) {
       if (pacote.tipo === 'STATUS') {
         const pend = pendentesConexoes.get(peerRemetente);
-        pend.status = {
-          nome: pacote.nome || 'Jogador',
-          naVoz: !!pacote.naVoz,
-          mutado: !!pacote.mutado,
-          voiceChannelId: String(pacote.voiceChannelId || '').slice(0, 48),
-          avatar: String(pacote.avatar || '').slice(0, 60000)
-        };
+        pend.status = montarParticipante(pacote);
         if (!RPG.state.pendingJoinRequests.some((p) => p.peerId === peerRemetente)) {
           RPG.state.pendingJoinRequests.push({ peerId: peerRemetente, nome: pend.status.nome });
         }
@@ -731,12 +848,18 @@ window.RPG.net = (function () {
       return;
     }
 
+    // Ignora pacotes de quem ainda não entrou, foi recusado, foi removido ou já reconectou por outra conexão
+    if (connOrigem && conexoes.get(peerRemetente) !== connOrigem) return;
+
     switch (pacote.tipo) {
       case 'GROUP_AUTH_CHALLENGE':
         if (!RPG.state.souMestre && RPG.groups && RPG.security) {
           RPG.groups.solicitarSenhaGrupoChallenge(pacote, async (senhaDigitada) => {
             if (senhaDigitada === null) {
-              sairDaSala();
+              desconexaoIntencional = true;
+              cancelarReconexao();
+              if (connOrigem) { try { connOrigem.close(); } catch (e) {} }
+              avisarStatusGrupo('erro', '🔒 Este grupo pede senha. Clique em "Reconectar" para digitar.');
               return;
             }
             try {
@@ -748,16 +871,14 @@ window.RPG.net = (function () {
               );
               const prof = RPG.profile ? RPG.profile.getProfile() : null;
               if (connOrigem && connOrigem.open) {
-                connOrigem.send({
+                connOrigem.send(Object.assign({
                   tipo: 'GROUP_AUTH_RESPONSE',
                   proof,
-                  nome: RPG.getNome(),
-                  username: (prof && prof.username) || '',
-                  naVoz: !!meuStream,
-                  mutado,
-                  voiceChannelId: meuVoiceChannelId,
-                  avatar: (prof && prof.avatarDataUrl) || ''
-                });
+                  username: (prof && prof.username) || ''
+                }, montarMeuStatus()));
+              } else {
+                // A conexão caiu enquanto a senha era digitada: tenta de novo já com a senha guardada
+                reconectarAgora();
               }
             } catch (e) {
               if (RPG.groups) RPG.groups.notificarErroAuthGrupo('Erro ao calcular prova criptográfica.');
@@ -768,10 +889,33 @@ window.RPG.net = (function () {
 
       case 'GROUP_AUTH_RESULT':
         if (!RPG.state.souMestre && !pacote.ok) {
-          desconexaoIntencional = true;
-          cancelarReconexao();
+          // Senha errada: descarta a senha guardada e reconecta para perguntar de novo
+          senhaRecusadaAgora = true;
           if (RPG.groups) RPG.groups.notificarErroAuthGrupo(pacote.motivo || 'Senha incorreta.');
           if (connOrigem) { try { connOrigem.close(); } catch (e) {} }
+        } else if (!RPG.state.souMestre) {
+          if (RPG.groups && RPG.groups.confirmarSenhaAceita) RPG.groups.confirmarSenhaAceita();
+          atualizarMeuStatus();
+          if (RPG.levelup) RPG.levelup.reportarNivelLocal();
+        }
+        break;
+
+      case 'STATUS_REQ':
+        if (!RPG.state.souMestre) {
+          atualizarMeuStatus();
+          if (RPG.levelup) RPG.levelup.reportarNivelLocal();
+        }
+        break;
+
+      case 'RPG_MODE':
+        if (!RPG.state.souMestre && RPG.groups && RPG.groups.receberModoRpg) {
+          RPG.groups.receberModoRpg(!!pacote.ativo);
+        }
+        break;
+
+      case 'GROUP_HISTORY':
+        if (!RPG.state.souMestre && RPG.groups && Array.isArray(pacote.msgs)) {
+          RPG.groups.receberHistoricoMensagens(pacote.msgs);
         }
         break;
 
@@ -790,79 +934,63 @@ window.RPG.net = (function () {
         break;
 
       case 'GROUP_CHAT':
-        if (pacote.msg && RPG.groups) {
-          RPG.groups.registrarMensagemCanal(pacote.msg, false);
+        if (pacote.msg && typeof pacote.msg === 'object' && RPG.groups) {
+          let msg = pacote.msg;
           if (RPG.state.souMestre) {
-            enviarParaTodos({ tipo: 'GROUP_CHAT', msg: pacote.msg }, peerRemetente);
+            // O nome vem de quem está conectado de verdade, não do que o pacote diz
+            const quem = RPG.state.participantes[peerRemetente];
+            msg = Object.assign({}, msg, { autor: (quem && quem.nome) || 'Membro', sistema: false, ts: Date.now() });
           }
+          RPG.groups.registrarMensagemCanal(msg, false);
+          if (RPG.state.souMestre) enviarParaTodos({ tipo: 'GROUP_CHAT', msg }, peerRemetente);
         }
         break;
 
-      case 'SCREEN_START':
-        if (pacote.meta && RPG.screenshare && RPG.screenshare.registrarAnuncioRemoto) {
-          const origId = pacote.peerId || peerRemetente;
-          if (origId) RPG.screenshare.registrarAnuncioRemoto(origId, pacote.meta);
-        }
-        if (RPG.state.souMestre) enviarParaTodos(pacote, peerRemetente);
+      // Em todos os pacotes de tela o Mestre usa o ID real de quem enviou, nunca o ID escrito no pacote
+      case 'SCREEN_START': {
+        const origId = RPG.state.souMestre ? peerRemetente : pacote.peerId;
+        if (!origId || !pacote.meta) break;
+        if (RPG.screenshare) RPG.screenshare.registrarAnuncioRemoto(origId, pacote.meta);
+        if (RPG.state.souMestre) enviarParaTodos({ tipo: 'SCREEN_START', peerId: origId, meta: pacote.meta }, peerRemetente);
         break;
+      }
 
       case 'SCREEN_STOP': {
-        const origId = pacote.peerId || peerRemetente;
-        if (origId) {
-          if (chamadasTelaEntrada.has(origId)) {
-            try { chamadasTelaEntrada.get(origId).close(); } catch (e) {}
-            chamadasTelaEntrada.delete(origId);
-          }
-          if (RPG.state.participantes[origId]) {
-            RPG.state.participantes[origId].transmitindoTela = false;
-            RPG.state.participantes[origId].telaQualidade = '';
-          }
-          if (RPG.screenshare && RPG.screenshare.limparStreamRemota) {
-            RPG.screenshare.limparStreamRemota(origId);
-          }
-          renderizarParticipantes();
+        const origId = RPG.state.souMestre ? peerRemetente : pacote.peerId;
+        if (!origId) break;
+        if (RPG.state.participantes[origId]) {
+          RPG.state.participantes[origId].transmitindoTela = false;
+          RPG.state.participantes[origId].telaQualidade = '';
         }
-        if (RPG.state.souMestre) enviarParaTodos(pacote, peerRemetente);
+        encerrarTelaRecebida(origId);
+        renderizarParticipantes();
+        if (RPG.state.souMestre) enviarParaTodos({ tipo: 'SCREEN_STOP', peerId: origId }, peerRemetente);
         break;
       }
 
-      case 'SCREEN_UNWATCH': {
-        const viewerId = pacote.viewerId || peerRemetente;
-        const meuId = peer.id || RPG.state.peerId;
-        if (pacote.broadcasterId === meuId && viewerId) {
-          espectadoresSemTela.add(viewerId);
-          if (chamadasTelaSaida.has(viewerId)) {
-            try { chamadasTelaSaida.get(viewerId).close(); } catch (e) {}
-            chamadasTelaSaida.delete(viewerId);
-          }
-        } else if (RPG.state.souMestre && pacote.broadcasterId) {
-          enviarParaPeer(pacote.broadcasterId, Object.assign({}, pacote, { viewerId }));
-        }
-        break;
-      }
-
+      case 'SCREEN_UNWATCH':
       case 'SCREEN_WATCH_REQ': {
-        const viewerId = pacote.viewerId || peerRemetente;
+        const viewerId = RPG.state.souMestre ? peerRemetente : pacote.viewerId;
         const meuId = peer.id || RPG.state.peerId;
-        if (pacote.broadcasterId === meuId && viewerId) {
+        if (!viewerId || !pacote.broadcasterId) break;
+        if (pacote.broadcasterId !== meuId) {
+          if (RPG.state.souMestre) enviarParaPeer(pacote.broadcasterId, { tipo: pacote.tipo, broadcasterId: pacote.broadcasterId, viewerId });
+          break;
+        }
+        encerrarTelaEnviada(viewerId);
+        if (pacote.tipo === 'SCREEN_UNWATCH') {
+          espectadoresSemTela.add(viewerId);
+        } else {
           espectadoresSemTela.delete(viewerId);
-          if (minhaTelaStream && peerPodeReceberTela(viewerId)) {
-            chamarTelaParaPeer(viewerId);
-          }
-        } else if (RPG.state.souMestre && pacote.broadcasterId) {
-          enviarParaPeer(pacote.broadcasterId, Object.assign({}, pacote, { viewerId }));
+          chamarTelaParaPeer(viewerId);
         }
         break;
       }
 
       case 'YT_SYNC_REQUEST': {
-        if (RPG.watchYt && RPG.watchYt.obterSnapshot) {
-          const snap = RPG.watchYt.obterSnapshot();
-          const canalPed = String(pacote.voiceChannelId || '');
-          const mesmoCanal = RPG.state.appMode !== 'discord' || (snap.voiceChannelId && snap.voiceChannelId === canalPed);
-          if (snap.open && snap.videoId && mesmoCanal && peerRemetente) {
-            enviarParaPeer(peerRemetente, Object.assign({ tipo: 'YT_LOAD' }, snap));
-          }
+        if (RPG.state.souMestre && RPG.watchYt && peerRemetente) {
+          const snap = RPG.watchYt.obterSnapshotDoCanal(RPG.emGrupo() ? String(pacote.voiceChannelId || '') : '');
+          if (snap) enviarParaPeer(peerRemetente, Object.assign({ tipo: 'YT_LOAD' }, snap));
         }
         break;
       }
@@ -873,17 +1001,21 @@ window.RPG.net = (function () {
       case 'YT_SEEK':
       case 'YT_QUEUE_SYNC':
       case 'YT_CLOSE': {
+        if (!RPG.watchYt) break;
         if (RPG.state.souMestre) {
-          // Validação real no Host: no Modo RPG só o Mestre controla; no Modo Discord só se allowAllControl estiver ativo
-          const stAtual = RPG.watchYt && RPG.watchYt.getState ? RPG.watchYt.getState() : null;
-          const permitido = RPG.state.appMode === 'discord' && stAtual && stAtual.allowAllControl;
-          if (!permitido) break;
+          // Validação real no Host: na mesa avulsa só o Mestre controla; no grupo, quem está no canal de voz,
+          // se "Todos podem controlar" estiver ligado naquele canal
+          const quem = RPG.state.participantes[peerRemetente];
+          const canal = String(pacote.voiceChannelId || '');
+          if (!RPG.emGrupo() || !quem || !quem.naVoz || !canal || quem.voiceChannelId !== canal) break;
+          if (!RPG.watchYt.membrosPodemControlar(canal)) break;
           // Impede membro não-dono de alterar a própria flag allowAllControl
           const seguro = Object.assign({}, pacote);
           delete seguro.allowAllControl;
-          if (RPG.watchYt) RPG.watchYt.receberPacoteP2P(seguro);
+          RPG.watchYt.registrarEstadoCanal(seguro);
+          RPG.watchYt.receberPacoteP2P(seguro);
           enviarParaTodos(seguro, peerRemetente);
-        } else if (RPG.watchYt) {
+        } else {
           RPG.watchYt.receberPacoteP2P(pacote);
         }
         break;
@@ -914,6 +1046,7 @@ window.RPG.net = (function () {
         if (!RPG.state.souMestre) {
           const el = document.getElementById('status-conexao');
           if (el) el.textContent = '⏳ Aguardando aprovação do Mestre...';
+          avisarStatusGrupo('conectando', '⏳ Aguardando o dono do grupo aprovar sua entrada...');
           RPG.logSistema('⏳ Aguardando o Mestre aprovar sua entrada na sala...');
         }
         break;
@@ -926,29 +1059,23 @@ window.RPG.net = (function () {
           const el = document.getElementById('status-conexao');
           if (el) el.textContent = '🔴 ' + mot;
           RPG.logSistema('🔴 ' + mot);
+          avisarStatusGrupo('erro', '🔴 ' + mot);
+          encerrarMidiaDeTodos();
           if (connOrigem) { try { connOrigem.close(); } catch (e) {} }
         }
         break;
 
       case 'STATUS':
         if (RPG.state.souMestre && peerRemetente) {
-          const nomeLimpo = String(pacote.nome || 'Jogador').slice(0, 60);
+          const novoStatus = montarParticipante(pacote);
+          const nomeLimpo = novoStatus.nome;
           const eraNovoPeer = !RPG.state.participantes[peerRemetente];
           limparParticipanteOrfaoPorNome(nomeLimpo, peerRemetente);
           const chaveNome = normalizarNomePeer(nomeLimpo);
-          const ehReconexao = eraNovoPeer && (!!pacote.reconnecting || (chaveNome && historicoNomesSala.has(chaveNome)));
+          const ehReconexao = eraNovoPeer && !!pacote.reconnecting && chaveNome && historicoNomesSala.has(chaveNome);
           if (chaveNome) historicoNomesSala.add(chaveNome);
-          RPG.state.participantes[peerRemetente] = {
-            nome: nomeLimpo,
-            naVoz: !!pacote.naVoz,
-            mutado: !!pacote.mutado,
-            voiceChannelId: String(pacote.voiceChannelId || '').slice(0, 48),
-            avatar: String(pacote.avatar || '').slice(0, 60000),
-            transmitindoTela: !!pacote.transmitindoTela,
-            telaQualidade: String(pacote.telaQualidade || '').slice(0, 30)
-          };
+          RPG.state.participantes[peerRemetente] = novoStatus;
           if (ehReconexao && connOrigem && connOrigem.open) {
-            enviarEstadoInicialParaConn(connOrigem);
             const msgRec = { tipo: 'chat', autor: '🔄 Sistema', texto: `${nomeLimpo} reconectou à sala! Estado sincronizado.` };
             RPG.mostrarNoChat(msgRec);
             enviarParaTodos(msgRec, peerRemetente);
@@ -958,12 +1085,20 @@ window.RPG.net = (function () {
         break;
 
       case 'SALA':
-        if (!RPG.state.souMestre) {
+        if (!RPG.state.souMestre && pacote.participantes && typeof pacote.participantes === 'object') {
+          const meuId = peer.id || RPG.state.peerId;
           RPG.state.participantes = pacote.participantes;
-          renderizarParticipantes();
-          audiosRemotos.forEach((_, pid) => aplicarGanhoPeer(pid));
-          sincronizarChamadasVoz();
-          sincronizarChamadasTela();
+          // Sobre mim quem sabe sou eu: a cópia do Mestre pode estar um instante atrasada
+          if (meuId) RPG.state.participantes[meuId] = montarMeuStatus();
+          hostPeerIdReal = String(pacote.hostId || '');
+          if (!salaConfirmada) {
+            salaConfirmada = true;
+            jaConectouAoMestre = true;
+            tentativaReconexao = 0;
+            avisarStatusGrupo('online', '');
+            if (RPG.emGrupo() && meuVoiceChannelId) enviarParaTodos({ tipo: 'YT_SYNC_REQUEST', voiceChannelId: meuVoiceChannelId });
+          }
+          aplicarMudancaParticipantes();
         }
         break;
 
@@ -1003,8 +1138,8 @@ window.RPG.net = (function () {
         }
         if (RPG.initiative) RPG.initiative.aplicarSincronizacao(RPG.state.iniciativa, RPG.state.iniciativaRodada);
         else if (RPG.compendium) RPG.compendium.renderGM();
-        if (pacote.audio && RPG.audio) RPG.audio.aplicarEstado(pacote.audio, true);
         if (RPG.permissions) RPG.permissions.aplicarPermissoesUI();
+        if (RPG.sheet && RPG.sheet.aoReceberMesa) RPG.sheet.aoReceberMesa();
         break;
 
       case 'BATTLE_MODE':
@@ -1046,7 +1181,8 @@ window.RPG.net = (function () {
 
       case 'AUDIO_STATE':
         if (!RPG.state.souMestre && RPG.audio) {
-          RPG.audio.aplicarEstado(pacote.audio, false);
+          // O relógio de cada computador é diferente: conta o tempo a partir da chegada
+          RPG.audio.aplicarEstado(Object.assign({}, pacote.audio, { updatedAt: Date.now() }), false);
         }
         break;
 
@@ -1106,6 +1242,9 @@ window.RPG.net = (function () {
             nome: pacote.token.nome || existente.nome,
             hp: Number(pacote.token.hp) || 0,
             hpMax: Number(pacote.token.hpMax) || 0,
+            hpTemp: Math.max(0, Number(pacote.token.hpTemp) || 0),
+            ca: Math.max(0, Number(pacote.token.ca) || 0),
+            sheetLinked: !!pacote.token.sheetLinked,
             cor: pacote.token.cor || existente.cor,
             imgHash: pacote.token.imgHash || '',
             avatarUrl: pacote.token.avatarUrl || '',
@@ -1130,6 +1269,7 @@ window.RPG.net = (function () {
 
         // Lado do Jogador recebendo atualização autoritativa do Host
         RPG.state.tokens[pacote.token.id] = pacote.token;
+        if (RPG.combat) RPG.combat.sincronizarTokenParaFicha(pacote.token);
         if (pacote.token.imgHash && !(RPG.state.tokenImages && RPG.state.tokenImages[pacote.token.imgHash])) {
           if (connOrigem && connOrigem.open) {
             connOrigem.send({ tipo: 'TOKEN_IMG_REQ', hash: pacote.token.imgHash });
@@ -1239,13 +1379,11 @@ window.RPG.net = (function () {
       }
 
       case 'TEMPLATE_CLEAR':
+        if (RPG.state.souMestre) break; // Validação real no Host: só o Mestre limpa as áreas de todos
         if (RPG.vtt && RPG.vtt.limparTemplates) {
           RPG.vtt.limparTemplates(false);
         } else {
           RPG.state.templates = [];
-        }
-        if (RPG.state.souMestre) {
-          enviarParaTodos({ tipo: 'TEMPLATE_CLEAR' }, peerRemetente);
         }
         break;
 
@@ -1288,7 +1426,11 @@ window.RPG.net = (function () {
             || (RPG.state.participantes[peerRemetente] && RPG.state.participantes[peerRemetente].nome)
             || 'Jogador';
           if (RPG.initiative) {
-            RPG.initiative.adicionarUm(nomeSeguro, Number(pacote.valor), { ownerPeerId: peerRemetente || '' });
+            RPG.initiative.adicionarUm(nomeSeguro.slice(0, 60), Math.max(-20, Math.min(60, Number(pacote.valor))), {
+              ownerPeerId: peerRemetente || '',
+              desempate: Math.max(-10, Math.min(20, Number(pacote.desempate) || 0)),
+              substituir: true
+            });
           } else if (RPG.compendium) {
             RPG.compendium.adicionarIniciativa(nomeSeguro, Number(pacote.valor));
           }
@@ -1397,27 +1539,54 @@ window.RPG.net = (function () {
     }
   }
 
-  function restaurarModoMestre(motivo = '') {
+  function encerrarMidiaDeTodos() {
+    Array.from(chamadas.keys()).forEach((pid) => limparChamada(pid));
+    Array.from(audiosRemotos.keys()).forEach((pid) => limparChamada(pid));
+    Array.from(chamadasTelaSaida.keys()).forEach((pid) => encerrarTelaEnviada(pid));
+    Array.from(chamadasTelaEntrada.keys()).forEach((pid) => encerrarTelaRecebida(pid));
+    chamadasVozPendentes.forEach(({ call }) => { try { call.close(); } catch (e) {} });
+    chamadasVozPendentes.clear();
+    espectadoresSemTela.clear();
+  }
+
+  // Zera conexões, chamadas e filas antes de trocar de sala ou de grupo
+  function limparConexoes() {
     if (conectandoTimer) { clearTimeout(conectandoTimer); conectandoTimer = null; }
     cancelarReconexao();
     tentativaConexaoAtiva = false;
     jaConectouAoMestre = false;
+    salaConfirmada = false;
     desconexaoIntencional = false;
+    senhaRecusadaAgora = false;
+    conexaoAguardandoId = '';
     mestrePeerId = null;
-    conexoes.forEach((c) => { try { c.close(); } catch (e) {} });
+    hostPeerIdReal = '';
+    const antigas = Array.from(conexoes.values());
     conexoes.clear();
+    antigas.forEach((c) => { try { c.close(); } catch (e) {} });
+    pendentesConexoes.forEach(({ conn }) => { try { conn.close(); } catch (e) {} });
+    pendentesConexoes.clear();
+    pendentesAuthGrupo.forEach(({ conn }) => { try { conn.close(); } catch (e) {} });
+    pendentesAuthGrupo.clear();
+    RPG.state.pendingJoinRequests = [];
+    RPG.state.pendingActions = [];
+    RPG.state.playerLevels = {};
     metricasRede.clear();
-    chamadas.forEach((c) => { try { c.close(); } catch (e) {} });
-    chamadas.clear();
-    Array.from(audiosRemotos.keys()).forEach((pid) => limparChamada(pid));
+    encerrarMidiaDeTodos();
+    RPG.state.participantes = {};
+    if (peer.id) RPG.state.participantes[peer.id] = montarMeuStatus();
+  }
 
+  function restaurarModoMestre(motivo = '') {
+    const eraJogador = !RPG.state.souMestre;
+    limparConexoes();
     RPG.state.souMestre = true;
     RPG.state.role = 'GM';
-    RPG.state.battleMode = false;
     RPG.state.myPendingAction = null;
-    RPG.state.participantes = {};
-    if (peer.id) {
-      RPG.state.participantes[peer.id] = { nome: RPG.getNome(), naVoz: !!meuStream, mutado };
+    if (eraJogador) {
+      // Traz de volta a mesa do próprio usuário, que ficou guardada enquanto ele jogava na de outro Mestre
+      RPG.carregarMesaLocal();
+      if (RPG.vtt && RPG.vtt.recarregarMesa) RPG.vtt.recarregarMesa();
     }
     atualizarBadgeRole();
     atualizarStatusConexao();
@@ -1427,10 +1596,44 @@ window.RPG.net = (function () {
     if (motivo) RPG.logSistema(motivo);
   }
 
+  function virarJogador() {
+    if (RPG.state.souMestre) RPG.salvarMesaLocal();
+    RPG.state.souMestre = false;
+    RPG.state.role = 'PLAYER';
+    atualizarBadgeRole();
+  }
+
   function sairDaSala() {
+    if (RPG.emGrupo()) return; // no grupo, quem sai é RPG.groups.sairDoGrupo()
     if (RPG.state.souMestre && !tentativaConexaoAtiva && !reconectando) return;
-    desconexaoIntencional = true;
     restaurarModoMestre('🚪 Você saiu da sala e voltou ao modo Mestre (Host).');
+  }
+
+  // Falhou ao conectar: no grupo continua tentando (o dono pode abrir o app depois); na mesa avulsa volta a ser Mestre
+  function tratarFalhaConexao(motivo) {
+    if (RPG.state.souMestre || desconexaoIntencional) return;
+    if (conectandoTimer) { clearTimeout(conectandoTimer); conectandoTimer = null; }
+    if (RPG.emGrupo() || jaConectouAoMestre) agendarReconexaoMestre(false);
+    else restaurarModoMestre(motivo);
+  }
+
+  function abrirConexaoComMestre(ehReconexao) {
+    if (!mestrePeerId) return;
+    if (!peer.id || peer.disconnected) {
+      if (peerDisponivel && peer.disconnected && !peer.destroyed) { try { peer.reconnect(); } catch (e) {} }
+      if (!peer.id) { conexaoAguardandoId = mestrePeerId; return; }
+    }
+    let conn = null;
+    try { conn = peer.connect(mestrePeerId, { reliable: true }); } catch (e) {}
+    if (!conn) { tratarFalhaConexao('❌ Não foi possível iniciar a conexão. Você voltou ao modo Mestre.'); return; }
+    configurarConexao(conn, ehReconexao);
+    if (conectandoTimer) clearTimeout(conectandoTimer);
+    conectandoTimer = setTimeout(() => {
+      conectandoTimer = null;
+      if (conn.open || RPG.state.souMestre) return;
+      try { conn.close(); } catch (e) {}
+      tratarFalhaConexao('❌ Tempo esgotado ao conectar (verifique o ID do Mestre). Você voltou ao modo Mestre.');
+    }, 12000);
   }
 
   function executarTentativaReconexao() {
@@ -1442,49 +1645,34 @@ window.RPG.net = (function () {
       cancelarReconexao();
       return;
     }
-    if (peerDisponivel && peer.disconnected && !peer.destroyed && typeof peer.reconnect === 'function') {
-      try { peer.reconnect(); } catch (e) {}
-    }
-
     atualizarBannerReconexao(
       true,
-      `⚠️ Conexão oscilou — reconectando (${tentativaReconexao}/${RECONNECT_BACKOFFS.length})...`,
+      jaConectouAoMestre
+        ? `⚠️ Conexão oscilou — reconectando (tentativa ${tentativaReconexao})...`
+        : `⏳ O dono do grupo parece estar offline — tentando de novo (tentativa ${tentativaReconexao})...`,
       false
     );
     atualizarStatusConexao();
-
-    try {
-      const conn = peer.connect(mestrePeerId);
-      if (!conn) {
-        agendarReconexaoMestre(false);
-        return;
-      }
-      configurarConexao(conn, true);
-      if (reconectarTimeout) clearTimeout(reconectarTimeout);
-      reconectarTimeout = setTimeout(() => {
-        if (reconectando && (!conexoes.has(mestrePeerId) || !conexoes.get(mestrePeerId).open)) {
-          try { conn.close(); } catch (e) {}
-          agendarReconexaoMestre(false);
-        }
-      }, 8000);
-    } catch (e) {
-      agendarReconexaoMestre(false);
-    }
+    abrirConexaoComMestre(true);
   }
 
   function agendarReconexaoMestre(imediato = false) {
     if (RPG.state.souMestre || !mestrePeerId || desconexaoIntencional) return;
-    if (reconectarTimer) { clearTimeout(reconectarTimer); reconectarTimer = null; }
-    if (reconectarTimeout) { clearTimeout(reconectarTimeout); reconectarTimeout = null; }
+    if (reconectarTimer) {
+      // Já existe uma tentativa marcada: não empilha outra
+      if (!imediato) return;
+      clearTimeout(reconectarTimer);
+      reconectarTimer = null;
+    }
 
     reconectando = true;
     if (imediato) {
-      tentativaReconexao = tentativaReconexao >= RECONNECT_BACKOFFS.length ? 1 : tentativaReconexao + 1;
+      tentativaReconexao++;
       executarTentativaReconexao();
       return;
     }
 
-    if (tentativaReconexao >= RECONNECT_BACKOFFS.length) {
+    if (!RPG.emGrupo() && tentativaReconexao >= RECONNECT_BACKOFFS.length) {
       atualizarBannerReconexao(
         true,
         '🔴 Conexão perdida após 5 tentativas. Clique em "Reconectar agora" ou saia da sala.',
@@ -1495,12 +1683,14 @@ window.RPG.net = (function () {
       return;
     }
 
-    const delay = RECONNECT_BACKOFFS[tentativaReconexao];
+    const delay = RECONNECT_BACKOFFS[Math.min(tentativaReconexao, RECONNECT_BACKOFFS.length - 1)];
     tentativaReconexao++;
     const seg = Math.round(delay / 1000);
     atualizarBannerReconexao(
       true,
-      `⚠️ Conexão oscilou — reconectando (${tentativaReconexao}/${RECONNECT_BACKOFFS.length} em ${seg}s)...`,
+      jaConectouAoMestre
+        ? `⚠️ Conexão oscilou — nova tentativa em ${seg}s...`
+        : `⏳ O dono do grupo parece estar offline — nova tentativa em ${seg}s...`,
       false
     );
     atualizarStatusConexao();
@@ -1511,44 +1701,62 @@ window.RPG.net = (function () {
   }
 
   function reconectarAgora() {
-    if (RPG.state.souMestre || !mestrePeerId) return;
+    if (RPG.state.souMestre) {
+      const grp = RPG.emGrupo() && RPG.groups ? RPG.groups.getGrupoAtivo() : null;
+      if (grp) { grupoHostTentativas = 0; abrirPeerDoGrupo(grp); }
+      return;
+    }
+    if (!mestrePeerId) return;
     desconexaoIntencional = false;
     if (tentativaReconexao >= RECONNECT_BACKOFFS.length) tentativaReconexao = 0;
     RPG.logSistema('🔄 Tentando reconectar ao Mestre agora...');
     agendarReconexaoMestre(true);
   }
 
+  // Conexão que chegou de fora. Só o Mestre atende; jogador não é servidor de ninguém
+  function receberConexao(conn) {
+    if (!conn) return;
+    if (!RPG.state.souMestre) {
+      conn.on('open', () => { try { conn.close(); } catch (e) {} });
+      return;
+    }
+    configurarConexao(conn, false);
+  }
+
   function configurarConexao(conn, ehTentativaReconexao = false) {
     if (!conn) return;
     let abriu = false;
+    const criadaComoMestre = RPG.state.souMestre;
 
     conn.on('open', () => {
       abriu = true;
-      if (conectandoTimer) { clearTimeout(conectandoTimer); conectandoTimer = null; }
-      const estavaReconectando = reconectando || ehTentativaReconexao;
-      cancelarReconexao();
-      tentativaConexaoAtiva = false;
+      // O papel mudou enquanto esta conexão abria (troca de sala ou de grupo): ela não vale mais
+      if (criadaComoMestre !== RPG.state.souMestre || (!RPG.state.souMestre && conn.peer !== mestrePeerId)) {
+        try { conn.close(); } catch (e) {}
+        return;
+      }
 
       if (!RPG.state.souMestre) {
-        jaConectouAoMestre = true;
+        if (conectandoTimer) { clearTimeout(conectandoTimer); conectandoTimer = null; }
+        const estavaReconectando = jaConectouAoMestre && (reconectando || ehTentativaReconexao);
+        const tentativas = tentativaReconexao;
+        cancelarReconexao();
+        tentativaReconexao = tentativas; // só zera quando a sala confirmar a entrada
+        tentativaConexaoAtiva = false;
+        salaConfirmada = false;
         conexoes.set(conn.peer, conn);
         metricasRede.set(conn.peer, { rtt: null, lastPongAt: Date.now(), stale: false });
         atualizarStatusConexao();
         RPG.logSistema(estavaReconectando ? '🔄 Reconectado à mesa do Mestre!' : 'Conexão P2P ativa!');
-        const prof = RPG.profile ? RPG.profile.getProfile() : null;
-        conn.send({
+        avisarStatusGrupo('conectando', '⏳ Entrando no grupo...');
+        conn.send(Object.assign({
           tipo: 'STATUS',
           peerId: peer.id,
-          nome: RPG.getNome(),
-          naVoz: !!meuStream,
-          mutado,
-          voiceChannelId: RPG.state.appMode === 'discord' ? meuVoiceChannelId : '',
-          avatar: (prof && prof.avatarDataUrl) || '',
           reconnecting: estavaReconectando
-        });
+        }, montarMeuStatus()));
         if (RPG.levelup) RPG.levelup.reportarNivelLocal();
         setTimeout(() => { if (conn.open) conn.send({ tipo: 'NET_PING', ts: Date.now() }); }, 400);
-      } else if (RPG.state.appMode === 'discord' && RPG.groups && RPG.groups.getGrupoAtivo() && RPG.groups.getGrupoAtivo().hasPassword && RPG.groups.getGrupoAtivo().passwordRecord) {
+      } else if (RPG.emGrupo() && RPG.groups && RPG.groups.getGrupoAtivo() && RPG.groups.getGrupoAtivo().hasPassword && RPG.groups.getGrupoAtivo().passwordRecord) {
         // Grupo protegido por senha: envia desafio criptográfico com salt + nonce (sem senha em texto puro!)
         const grp = RPG.groups.getGrupoAtivo();
         const nonce = RPG.security ? RPG.security.generateNonce() : String(Date.now());
@@ -1571,6 +1779,7 @@ window.RPG.net = (function () {
         atualizarStatusConexao();
         RPG.logSistema('Conexão P2P ativa!');
         enviarEstadoInicialParaConn(conn);
+        propagarSala();
         setTimeout(() => { if (conn.open) conn.send({ tipo: 'NET_PING', ts: Date.now() }); }, 400);
       }
     });
@@ -1578,96 +1787,68 @@ window.RPG.net = (function () {
     conn.on('data', (pacote) => processarPacote(pacote, conn));
     conn.on('error', () => {
       if (!abriu && !RPG.state.souMestre && conn.peer === mestrePeerId) {
-        if (jaConectouAoMestre && !desconexaoIntencional) {
-          agendarReconexaoMestre(false);
-        } else {
-          restaurarModoMestre('❌ Falha ao conectar à sala do Mestre. Você voltou ao modo Mestre.');
-        }
+        tratarFalhaConexao('❌ Falha ao conectar à sala do Mestre. Você voltou ao modo Mestre.');
       }
     });
     conn.on('close', () => {
-      pendentesConexoes.delete(conn.peer);
-      pendentesAuthGrupo.delete(conn.peer);
-      if (RPG.state.pendingJoinRequests) {
-        RPG.state.pendingJoinRequests = RPG.state.pendingJoinRequests.filter((p) => p.peerId !== conn.peer);
+      const pendConn = pendentesConexoes.get(conn.peer);
+      if (pendConn && pendConn.conn === conn) {
+        pendentesConexoes.delete(conn.peer);
+        RPG.state.pendingJoinRequests = (RPG.state.pendingJoinRequests || []).filter((p) => p.peerId !== conn.peer);
         if (RPG.permissions) RPG.permissions.renderPedidosEntrada();
       }
+      const pendAuth = pendentesAuthGrupo.get(conn.peer);
+      if (pendAuth && pendAuth.conn === conn) pendentesAuthGrupo.delete(conn.peer);
+
+      // Conexão antiga (já trocada por outra, ou de uma sala que já deixamos): não mexe na sala atual
+      if (conexoes.get(conn.peer) !== conn) return;
       const eraMestre = !RPG.state.souMestre && conn.peer === mestrePeerId;
-      if (conexoes.get(conn.peer) === conn) {
-        conexoes.delete(conn.peer);
-      }
+      conexoes.delete(conn.peer);
       metricasRede.delete(conn.peer);
-      limparChamada(conn.peer);
-      if (chamadasTelaSaida.has(conn.peer)) {
-        try { chamadasTelaSaida.get(conn.peer).close(); } catch (e) {}
-        chamadasTelaSaida.delete(conn.peer);
-      }
-      if (chamadasTelaEntrada.has(conn.peer)) {
-        try { chamadasTelaEntrada.get(conn.peer).close(); } catch (e) {}
-        chamadasTelaEntrada.delete(conn.peer);
-      }
-      if (RPG.screenshare && RPG.screenshare.limparStreamRemota) {
-        RPG.screenshare.limparStreamRemota(conn.peer);
+      if (RPG.state.souMestre) {
+        limparChamada(conn.peer);
+        encerrarTelaEnviada(conn.peer);
+        encerrarTelaRecebida(conn.peer);
       }
       atualizarStatusConexao();
       if (RPG.state.souMestre) {
+        const nomeSaiu = (RPG.state.participantes[conn.peer] && RPG.state.participantes[conn.peer].nome) || 'Um participante';
         delete RPG.state.participantes[conn.peer];
         if (RPG.state.playerLevels) delete RPG.state.playerLevels[conn.peer];
         if (RPG.permissions) RPG.permissions.limparPedidosDePeer(conn.peer);
         propagarSala();
         if (RPG.levelup) RPG.levelup.renderPainelMestre();
-        RPG.logSistema('Um participante saiu.');
-      } else if (eraMestre && desconexaoIntencional) {
-        return;
-      } else if (eraMestre && !abriu && tentativaConexaoAtiva && !jaConectouAoMestre) {
-        restaurarModoMestre('❌ Não foi possível conectar ao ID informado. Você voltou ao modo Mestre.');
-      } else if (eraMestre && jaConectouAoMestre) {
+        RPG.logSistema(`👋 ${nomeSaiu} saiu.`);
+      } else if (eraMestre && senhaRecusadaAgora) {
+        senhaRecusadaAgora = false;
+        setTimeout(() => { if (!RPG.state.souMestre && !desconexaoIntencional) agendarReconexaoMestre(true); }, 300);
+      } else if (eraMestre && !desconexaoIntencional) {
         if (!reconectando) {
           RPG.logSistema('⚠️ Conexão com o Mestre oscilou — tentando reconectar automaticamente...');
         }
         agendarReconexaoMestre(false);
-      } else if (eraMestre) {
-        RPG.logSistema('Conexão com o Mestre encerrada. Use "🚪 Sair" para voltar ao modo Mestre.');
       }
     });
   }
 
   function conectarEm(idMestre) {
     if (!idMestre || idMestre === peer.id) return;
-    if (!peerDisponivel || !peer.id) {
+    if (!peerDisponivel) {
       RPG.logSistema('Rede P2P indisponível no momento. Verifique sua conexão.');
       return;
     }
 
-    // Fecha conexões antigas antes de tentar conectar ao novo Mestre
-    if (conectandoTimer) { clearTimeout(conectandoTimer); conectandoTimer = null; }
-    cancelarReconexao();
-    desconexaoIntencional = false;
-    jaConectouAoMestre = false;
-    conexoes.forEach((c) => { try { c.close(); } catch (e) {} });
-    conexoes.clear();
-    metricasRede.clear();
-
-    RPG.state.souMestre = false;
-    RPG.state.role = 'PLAYER';
+    virarJogador();
+    limparConexoes();
     mestrePeerId = idMestre;
     tentativaConexaoAtiva = true;
-    atualizarBadgeRole();
+    renderizarParticipantes();
 
     const statusEl = document.getElementById('status-conexao');
     if (statusEl) statusEl.textContent = '⏳ Conectando à mesa do Mestre...';
     RPG.logSistema('Conectando à mesa do Mestre...');
-
-    const conn = peer.connect(idMestre);
-    configurarConexao(conn, false);
-
-    // Timeout de segurança: restaura modo Mestre se o ID não responder
-    conectandoTimer = setTimeout(() => {
-      if (tentativaConexaoAtiva && !conexoes.has(idMestre)) {
-        try { if (conn) conn.close(); } catch (e) {}
-        restaurarModoMestre('❌ Tempo esgotado ao conectar (verifique o ID do Mestre). Você voltou ao modo Mestre.');
-      }
-    }, 10000);
+    avisarStatusGrupo('conectando', '⏳ Conectando ao grupo...');
+    abrirConexaoComMestre(false);
   }
 
   // ===== VOZ WEBRTC =====
@@ -1693,7 +1874,7 @@ window.RPG.net = (function () {
   }
 
   function deveTransmitirMicrofone() {
-    if (!meuStream || mutado) return false;
+    if (!meuStream || mutado || ensurdecido || semMicrofone) return false;
     const modo = RPG.voiceSettings ? RPG.voiceSettings.getMode() : 'open';
     if (modo === 'ptt') {
       return !!(RPG.voiceSettings && RPG.voiceSettings.isPttAtivo());
@@ -1753,7 +1934,7 @@ window.RPG.net = (function () {
       chamadas.forEach((call) => {
         const pc = call && call.peerConnection;
         if (!pc || typeof pc.getSenders !== 'function') return;
-        const sender = pc.getSenders().find((s) => (s.track && s.track.kind === 'audio') || !s.track);
+        const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'audio');
         if (sender && typeof sender.replaceTrack === 'function') {
           promessas.push(sender.replaceTrack(novoTrack).catch(() => {}));
         }
@@ -1762,6 +1943,9 @@ window.RPG.net = (function () {
 
       const antigo = meuStream;
       meuStream = novoStream;
+      const estavaSemMic = semMicrofone;
+      semMicrofone = false;
+      if (estavaSemMic) atualizarMeuStatus();
       antigo.getTracks().forEach((t) => { try { t.stop(); } catch (e) {} });
 
       monitorarVolume(peer.id, meuStream);
@@ -1776,45 +1960,94 @@ window.RPG.net = (function () {
 
   function hospedarGrupo(grupo) {
     if (!grupo) return;
+    // Reabrir o grupo que já está no ar não pode derrubar quem está conectado
+    if (groupHostPeerIdAtivo && groupHostPeerIdAtivo === grupo.hostPeerId && RPG.state.souMestre) return;
+    pararDeHospedarGrupo();
     restaurarModoMestre();
-    if (!peerDisponivel || !grupo.hostPeerId) return;
-    if (groupHostPeerIdAtivo === grupo.hostPeerId && groupHostPeer && !groupHostPeer.destroyed) {
+    if (!peerDisponivel || !grupo.hostPeerId) {
+      avisarStatusGrupo('erro', '🔴 Rede P2P indisponível. Verifique sua internet.');
       return;
     }
-    if (groupHostPeer) {
-      try { groupHostPeer.destroy(); } catch (e) {}
-      groupHostPeer = null;
-      groupHostPeerIdAtivo = '';
+    grupoHostTentativas = 0;
+    abrirPeerDoGrupo(grupo);
+  }
+
+  function pararDeHospedarGrupo() {
+    if (grupoHostTimer) { clearTimeout(grupoHostTimer); grupoHostTimer = null; }
+    const antigo = groupHostPeer;
+    groupHostPeer = null;
+    groupHostPeerIdAtivo = '';
+    // Esvazia antes de fechar: senão cada saída avisaria os que restam que "os outros foram embora"
+    if (antigo) conexoes.clear();
+    if (antigo) { try { antigo.destroy(); } catch (e) {} }
+  }
+
+  function reabrirPeerDoGrupo(grupo, texto) {
+    if (grupoHostTimer || groupHostPeerIdAtivo !== grupo.hostPeerId) return;
+    const espera = Math.min(15000, 3000 + grupoHostTentativas * 2000);
+    grupoHostTentativas++;
+    avisarStatusGrupo('reconectando', `${texto} Nova tentativa em ${Math.round(espera / 1000)}s...`);
+    grupoHostTimer = setTimeout(() => {
+      grupoHostTimer = null;
+      if (groupHostPeerIdAtivo === grupo.hostPeerId) abrirPeerDoGrupo(grupo);
+    }, espera);
+  }
+
+  // Registra o código do grupo (ex.: RPG-7K2M) no servidor de sinalização para os membros acharem o dono
+  function abrirPeerDoGrupo(grupo) {
+    if (grupoHostTimer) { clearTimeout(grupoHostTimer); grupoHostTimer = null; }
+    // Só perdeu o servidor de sinalização: religa sem derrubar quem já está conectado
+    if (groupHostPeer && !groupHostPeer.destroyed) {
+      if (groupHostPeer.disconnected) { try { groupHostPeer.reconnect(); } catch (e) {} }
+      return;
     }
+    groupHostPeerIdAtivo = grupo.hostPeerId;
+    avisarStatusGrupo('conectando', '⏳ Colocando o grupo no ar...');
+    let gp = null;
     try {
-      groupHostPeerIdAtivo = grupo.hostPeerId;
-      groupHostPeer = new Peer(grupo.hostPeerId, {
-        config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' }
-          ]
-        }
-      });
-      groupHostPeer.on('connection', (conn) => configurarConexao(conn, false));
-      groupHostPeer.on('call', (call) => {
-        tratarChamadaRecebida(call);
-      });
-      groupHostPeer.on('disconnected', () => {
-        if (groupHostPeer && !groupHostPeer.destroyed && typeof groupHostPeer.reconnect === 'function') {
-          try { groupHostPeer.reconnect(); } catch (e) {}
-        }
-      });
-      groupHostPeer.on('error', () => { /* fallback silencioso se offline ou ID em uso */ });
+      gp = new Peer(grupo.hostPeerId, { config: CONFIG_WEBRTC });
     } catch (e) {
-      groupHostPeer = null;
-      groupHostPeerIdAtivo = '';
+      reabrirPeerDoGrupo(grupo, '⚠️ Não foi possível colocar o grupo no ar.');
+      return;
     }
+    groupHostPeer = gp;
+    gp.on('open', () => {
+      if (groupHostPeer !== gp) return;
+      grupoHostTentativas = 0;
+      avisarStatusGrupo('online', '');
+    });
+    gp.on('connection', (conn) => receberConexao(conn));
+    gp.on('call', (call) => tratarChamadaRecebida(call));
+    gp.on('disconnected', () => {
+      if (groupHostPeer !== gp || gp.destroyed) return;
+      reabrirPeerDoGrupo(grupo, '⚠️ Sem contato com o servidor de convites. Quem já está no grupo continua conectado.');
+    });
+    gp.on('error', (err) => {
+      if (groupHostPeer !== gp) return;
+      const tipo = err && err.type;
+      if (tipo === 'peer-unavailable' || tipo === 'webrtc') return; // problema de um membro, não do grupo
+      if (gp.destroyed) groupHostPeer = null;
+      reabrirPeerDoGrupo(grupo, tipo === 'unavailable-id'
+        ? '⚠️ O código deste grupo ainda está em uso (outra janela do app aberta ou a sessão anterior fechando).'
+        : '⚠️ Sem conexão com a internet ou com o servidor de convites.');
+    });
   }
 
   function conectarEmGrupo(hostPeerId) {
     if (!hostPeerId) return;
+    // Já conectado (ou tentando) neste mesmo grupo: não reinicia
+    if (!RPG.state.souMestre && mestrePeerId === hostPeerId) {
+      if (!(conexoes.has(hostPeerId) && conexoes.get(hostPeerId).open)) reconectarAgora();
+      return;
+    }
+    pararDeHospedarGrupo();
     conectarEm(hostPeerId);
+  }
+
+  // Volta para a mesa avulsa, encerrando tudo que era do grupo
+  function encerrarSessaoGrupo() {
+    pararDeHospedarGrupo();
+    restaurarModoMestre();
   }
 
   // ===== TRANSMISSÃO DE TELA WEBRTC (SEPARADA DO MICROFONE E ISOLADA POR CANAL DE VOZ) =====
@@ -1822,10 +2055,14 @@ window.RPG.net = (function () {
     if (!peerId || espectadoresSemTela.has(peerId)) return false;
     const meuId = peer.id || RPG.state.peerId;
     if (meuId && peerId === meuId) return false;
-    if (RPG.state.appMode === 'discord') {
-      return peerPodeOuvirNoCanal(peerId);
-    }
-    return true;
+    return peerPodeOuvirNoCanal(peerId);
+  }
+
+  function encerrarTelaEnviada(pid) {
+    const call = chamadasTelaSaida.get(pid);
+    if (!call) return;
+    chamadasTelaSaida.delete(pid);
+    try { call.close(); } catch (e) {}
   }
 
   function aplicarParametrosVideoTela(call, meta) {
@@ -1856,32 +2093,41 @@ window.RPG.net = (function () {
   function chamarTelaParaPeer(outroId) {
     if (!minhaTelaStream || !outroId || !peerPodeReceberTela(outroId)) return;
     if (chamadasTelaSaida.has(outroId)) return;
-    const peerEmissor = (groupHostPeer && !groupHostPeer.destroyed && groupHostPeer.id && RPG.state.appMode === 'discord' && RPG.state.souMestre)
-      ? groupHostPeer
-      : peer;
-    if (!peerEmissor || typeof peerEmissor.call !== 'function') return;
+    // Sempre pelo ID real: é por ele que os outros me reconhecem na lista de participantes
+    if (!peer.id || typeof peer.call !== 'function') return;
 
+    let call = null;
     try {
-      const call = peerEmissor.call(outroId, minhaTelaStream, { metadata: minhaTelaMeta });
-      if (!call) return;
-      chamadasTelaSaida.set(outroId, call);
-      aplicarParametrosVideoTela(call, minhaTelaMeta);
-      const limpar = () => {
-        if (chamadasTelaSaida.get(outroId) === call) chamadasTelaSaida.delete(outroId);
-      };
-      call.on('close', limpar);
-      call.on('error', limpar);
+      call = peer.call(outroId, minhaTelaStream, { metadata: minhaTelaMeta });
     } catch (e) {}
+    if (!call) return;
+    chamadasTelaSaida.set(outroId, call);
+    aplicarParametrosVideoTela(call, minhaTelaMeta);
+    const limpar = () => {
+      if (chamadasTelaSaida.get(outroId) !== call) return;
+      chamadasTelaSaida.delete(outroId);
+      setTimeout(sincronizarChamadasTela, 2500);
+    };
+    call.on('close', limpar);
+    call.on('error', limpar);
+    // A outra ponta não conseguiu abrir a transmissão: tenta de novo
+    setTimeout(() => {
+      if (chamadasTelaSaida.get(outroId) !== call) return;
+      const pc = call.peerConnection;
+      if (pc && (pc.connectionState === 'connected' || pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed')) {
+        aplicarParametrosVideoTela(call, minhaTelaMeta);
+        return;
+      }
+      encerrarTelaEnviada(outroId);
+      sincronizarChamadasTela();
+    }, ESPERA_CHAMADA_MS);
   }
 
   function sincronizarChamadasTela() {
     if (!minhaTelaStream) return;
     // Fecha envios para quem saiu do mesmo canal de voz ou recusou assistir
     Array.from(chamadasTelaSaida.keys()).forEach((pid) => {
-      if (!RPG.state.participantes[pid] || !peerPodeReceberTela(pid)) {
-        try { chamadasTelaSaida.get(pid).close(); } catch (e) {}
-        chamadasTelaSaida.delete(pid);
-      }
+      if (!RPG.state.participantes[pid] || !peerPodeReceberTela(pid)) encerrarTelaEnviada(pid);
     });
     // Envia automaticamente para quem entrou no mesmo canal de voz depois da transmissão já ter iniciado
     Object.keys(RPG.state.participantes || {}).forEach((outroId) => {
@@ -1904,11 +2150,10 @@ window.RPG.net = (function () {
 
   function pararTransmissaoTela(notificar = true) {
     const tinha = !!minhaTelaStream;
-    chamadasTelaSaida.forEach((c) => { try { c.close(); } catch (e) {} });
-    chamadasTelaSaida.clear();
-    espectadoresSemTela.clear();
     minhaTelaStream = null;
     minhaTelaMeta = null;
+    Array.from(chamadasTelaSaida.keys()).forEach((pid) => encerrarTelaEnviada(pid));
+    espectadoresSemTela.clear();
     const meuId = peer.id || RPG.state.peerId;
     if (tinha) {
       atualizarMeuStatus();
@@ -1920,10 +2165,7 @@ window.RPG.net = (function () {
 
   function pararDeAssistirTela(broadcasterId) {
     if (!broadcasterId) return;
-    if (chamadasTelaEntrada.has(broadcasterId)) {
-      try { chamadasTelaEntrada.get(broadcasterId).close(); } catch (e) {}
-      chamadasTelaEntrada.delete(broadcasterId);
-    }
+    encerrarTelaRecebida(broadcasterId);
     const meuId = peer.id || RPG.state.peerId;
     const pkt = { tipo: 'SCREEN_UNWATCH', broadcasterId, viewerId: meuId };
     if (RPG.state.souMestre) enviarParaPeer(broadcasterId, pkt);
@@ -1942,30 +2184,28 @@ window.RPG.net = (function () {
     if (!call) return;
     const meta = call.metadata || {};
     if (meta.kind === 'screen') {
-      // Isolamento por canal de voz no Modo Discord
-      if (RPG.state.appMode === 'discord') {
-        const canalMeta = meta.voiceChannelId || (RPG.state.participantes[call.peer] && RPG.state.participantes[call.peer].voiceChannelId) || '';
-        if (!meuVoiceChannelId || (canalMeta && canalMeta !== meuVoiceChannelId)) {
+      // Isolamento por canal de voz no grupo
+      if (RPG.emGrupo()) {
+        const info = RPG.state.participantes[call.peer];
+        const canalMeta = (info && info.voiceChannelId) || meta.voiceChannelId || '';
+        if (!meuVoiceChannelId || canalMeta !== meuVoiceChannelId) {
           try { call.close(); } catch (e) {}
           return;
         }
       }
-      if (chamadasTelaEntrada.has(call.peer)) {
-        try { chamadasTelaEntrada.get(call.peer).close(); } catch (e) {}
-      }
+      const anterior = chamadasTelaEntrada.get(call.peer);
       chamadasTelaEntrada.set(call.peer, call);
+      if (anterior) { try { anterior.close(); } catch (e) {} }
       // Responde sem enviar o microfone (stream unidirecional de tela)
       call.answer();
       call.on('stream', (remoteStream) => {
+        if (chamadasTelaEntrada.get(call.peer) !== call) return;
         if (RPG.screenshare && RPG.screenshare.receberStreamRemota) {
           RPG.screenshare.receberStreamRemota(call.peer, remoteStream, meta);
         }
       });
       const encerrar = () => {
-        if (chamadasTelaEntrada.get(call.peer) === call) chamadasTelaEntrada.delete(call.peer);
-        if (RPG.screenshare && RPG.screenshare.limparStreamRemota) {
-          RPG.screenshare.limparStreamRemota(call.peer);
-        }
+        if (chamadasTelaEntrada.get(call.peer) === call) encerrarTelaRecebida(call.peer);
       };
       call.on('close', encerrar);
       call.on('error', encerrar);
@@ -1973,10 +2213,37 @@ window.RPG.net = (function () {
     }
 
     // Chamada normal de voz (microfone)
-    if (meuStream && peerPodeOuvirNoCanal(call.peer)) {
-      call.answer(meuStream);
-      configurarChamada(call);
+    if (!meuStream) {
+      try { call.close(); } catch (e) {}
+      return;
     }
+    if (peerNaMinhaConversa(call.peer)) {
+      atenderChamadaVoz(call);
+      return;
+    }
+    // A chamada pode chegar antes do aviso de que a pessoa entrou no canal: guarda e atende assim que souber
+    const antiga = chamadasVozPendentes.get(call.peer);
+    if (antiga) { try { antiga.call.close(); } catch (e) {} }
+    chamadasVozPendentes.set(call.peer, { call, em: Date.now() });
+    setTimeout(processarChamadasPendentes, ESPERA_CHAMADA_MS + 100);
+  }
+
+  function atenderChamadaVoz(call) {
+    configurarChamada(call);
+    call.answer(meuStream);
+  }
+
+  function processarChamadasPendentes() {
+    Array.from(chamadasVozPendentes.entries()).forEach(([pid, { call, em }]) => {
+      const venceu = Date.now() - em > ESPERA_CHAMADA_MS;
+      if (meuStream && !venceu && peerNaMinhaConversa(pid)) {
+        chamadasVozPendentes.delete(pid);
+        atenderChamadaVoz(call);
+      } else if (!meuStream || venceu) {
+        chamadasVozPendentes.delete(pid);
+        try { call.close(); } catch (e) {}
+      }
+    });
   }
 
   function sincronizarChamadasVoz() {
@@ -1984,20 +2251,18 @@ window.RPG.net = (function () {
     const meuId = peer.id || RPG.state.peerId;
     if (!meuId) return;
 
-    // No Modo Discord, encerra chamadas de peers que mudaram para outro canal de voz
-    if (RPG.state.appMode === 'discord') {
-      Array.from(chamadas.keys()).forEach((pid) => {
-        if (!peerPodeOuvirNoCanal(pid)) {
-          limparChamada(pid);
-        }
-      });
-    }
+    // Encerra chamadas de quem saiu da voz ou foi para outro canal
+    Array.from(chamadas.keys()).forEach((pid) => {
+      if (!peerNaMinhaConversa(pid)) limparChamada(pid);
+    });
 
-    Object.entries(RPG.state.participantes).forEach(([outroId, info]) => {
-      if (outroId === meuId || !info || !info.naVoz || chamadas.has(outroId)) return;
-      if (RPG.state.appMode === 'discord' && !peerPodeOuvirNoCanal(outroId)) return;
+    // Só um dos dois lados liga (o de ID maior), para não abrir duas chamadas iguais
+    Object.keys(RPG.state.participantes).forEach((outroId) => {
+      if (outroId === meuId || chamadas.has(outroId) || !peerNaMinhaConversa(outroId)) return;
       if (meuId > outroId && typeof peer.call === 'function') {
-        configurarChamada(peer.call(outroId, meuStream));
+        let call = null;
+        try { call = peer.call(outroId, meuStream); } catch (e) {}
+        if (call) configurarChamada(call);
       }
     });
   }
@@ -2091,16 +2356,34 @@ window.RPG.net = (function () {
   }
 
   function configurarChamada(call) {
-    chamadas.set(call.peer, call);
+    const pid = call.peer;
+    const anterior = chamadas.get(pid);
+    chamadas.set(pid, call);
+    if (anterior && anterior !== call) { try { anterior.close(); } catch (e) {} }
+
+    let recebeuAudio = false;
+    const cair = () => {
+      // Uma chamada mais nova já assumiu: a antiga não pode derrubar o áudio dela
+      if (chamadas.get(pid) !== call) return;
+      limparChamada(pid);
+      setTimeout(sincronizarChamadasVoz, 2000);
+    };
     call.on('stream', (remoteStream) => {
-      criarSaidaAudioRemota(call.peer, remoteStream);
+      if (chamadas.get(pid) !== call) return;
+      recebeuAudio = true;
+      criarSaidaAudioRemota(pid, remoteStream);
     });
-    call.on('close', () => limparChamada(call.peer));
-    call.on('error', () => limparChamada(call.peer));
+    call.on('close', cair);
+    call.on('error', cair);
+    setTimeout(() => { if (!recebeuAudio) cair(); }, ESPERA_CHAMADA_MS);
   }
 
   function limparChamada(pid) {
-    if (chamadas.has(pid)) { try { chamadas.get(pid).close(); } catch (e) {} chamadas.delete(pid); }
+    const call = chamadas.get(pid);
+    if (call) {
+      chamadas.delete(pid);
+      try { call.close(); } catch (e) {}
+    }
     desconectarAudioRemoto(pid);
     analisadores.delete(pid);
   }
@@ -2116,63 +2399,150 @@ window.RPG.net = (function () {
     } catch (e) {}
   }
 
-  async function alternarVoz() {
+  // Trilha muda para participar da voz só ouvindo, quando não há microfone
+  function criarStreamSilencioso() {
+    const destino = audioCtx.createMediaStreamDestination();
+    return destino.stream;
+  }
+
+  function atualizarBotoesVoz() {
     const btnVoz = document.getElementById('btn-voz');
     const btnMutar = document.getElementById('btn-mutar');
-    if (meuStream) {
-      meuStream.getTracks().forEach((t) => t.stop());
-      meuStream = null;
-      mutado = false;
-      chamadas.forEach((c) => { try { c.close(); } catch (e) {} }); chamadas.clear();
-      Array.from(audiosRemotos.keys()).forEach((pid) => desconectarAudioRemoto(pid));
-      analisadores.clear();
-      btnVoz.textContent = '🎙️ Entrar'; btnVoz.className = 'btn-green';
-      btnMutar.textContent = '🔇'; btnMutar.className = 'btn-sec'; btnMutar.disabled = true;
-      if (RPG.voiceSettings) {
-        RPG.voiceSettings.soltarPtt();
-        RPG.voiceSettings.atualizarIndicadorStatusVoz();
-      }
-      if (RPG.screenshare && RPG.screenshare.estaTransmitindo && RPG.screenshare.estaTransmitindo()) {
-        RPG.screenshare.pararTransmissao(true);
-      }
-      atualizarMeuStatus();
-      return;
+    const naVoz = !!meuStream;
+    if (btnVoz) {
+      btnVoz.textContent = naVoz ? '📞 Sair' : '🎙️ Entrar';
+      btnVoz.className = naVoz ? 'btn-red' : 'btn-green';
     }
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      RPG.logSistema('Navegador bloqueou o microfone neste endereço. Publique com HTTPS (ex: Netlify Drop) ou abra via localhost.');
-      return;
+    if (btnMutar) {
+      const calado = mutado || ensurdecido;
+      btnMutar.textContent = calado ? '🔇' : '🎙️';
+      btnMutar.className = calado && naVoz ? 'btn-red' : 'btn-sec';
+      btnMutar.title = calado ? 'Microfone mudo (clique para ligar)' : 'Microfone ligado (clique para mutar)';
+      btnMutar.disabled = !naVoz;
     }
+    if (RPG.voiceSettings) RPG.voiceSettings.atualizarIndicadorStatusVoz();
+    if (RPG.groups && RPG.state.appMode === 'discord') RPG.groups.renderFooterPerfil();
+  }
 
-    try {
-      const inputId = RPG.voiceSettings ? RPG.voiceSettings.getInputDeviceId() : '';
-      meuStream = await capturarStreamMicrofone(inputId);
+  // Mostra o aviso no chat da mesa e também no do grupo, que é o que está na tela
+  function avisarUsuario(texto) {
+    RPG.logSistema(texto);
+    if (RPG.emGrupo() && RPG.groups) RPG.groups.avisoSistema(texto);
+  }
+
+  async function entrarVoz() {
+    if (meuStream) return true;
+    if (entrandoNaVoz) return entrandoNaVoz;
+    entrandoNaVoz = (async () => {
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-      monitorarVolume(peer.id, meuStream);
-      aplicarEstadoMicrofone();
 
-      btnVoz.textContent = '📞 Sair'; btnVoz.className = 'btn-red';
-      btnMutar.disabled = false;
-      RPG.logSistema('Microfone conectado!');
-      if (RPG.voiceSettings) {
-        RPG.voiceSettings.atualizarDispositivos();
-        RPG.voiceSettings.atualizarIndicadorStatusVoz();
+      const inputId = RPG.voiceSettings ? RPG.voiceSettings.getInputDeviceId() : '';
+      let stream = null;
+      let motivo = '';
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        motivo = 'o navegador bloqueia o microfone neste endereço (use HTTPS ou localhost)';
+      } else {
+        try {
+          stream = await capturarStreamMicrofone(inputId);
+        } catch (err) {
+          const nome = err && err.name;
+          motivo = nome === 'NotFoundError' ? 'nenhum microfone encontrado'
+            : nome === 'NotAllowedError' ? 'acesso ao microfone negado (veja Configurações do Windows → Privacidade → Microfone)'
+              : nome === 'NotReadableError' ? 'o microfone está sendo usado por outro programa'
+                : (err && err.message) || 'erro desconhecido';
+        }
       }
-      atualizarMeuStatus();
-      sincronizarChamadasVoz();
+      semMicrofone = !stream;
+      meuStream = stream || criarStreamSilencioso();
+      if (semMicrofone) {
+        avisarUsuario(`👂 Você entrou só para ouvir: ${motivo}. Escolha um microfone em ⚙️ quando quiser falar.`);
+      } else {
+        monitorarVolume(peer.id, meuStream);
+        meuStream.getAudioTracks().forEach((t) => {
+          t.onended = () => {
+            if (!meuStream || !meuStream.getAudioTracks().includes(t)) return;
+            avisarUsuario('🎙️ O microfone foi desconectado. Trocando para o microfone padrão...');
+            trocarDispositivoEntrada('');
+          };
+        });
+      }
+      aplicarEstadoMicrofone();
+      atualizarBotoesVoz();
+      if (RPG.voiceSettings) RPG.voiceSettings.atualizarDispositivos();
+      return true;
+    })();
+    try {
+      return await entrandoNaVoz;
     } catch (err) {
-      RPG.logSistema('Erro no microfone: ' + err.message);
+      avisarUsuario('Não foi possível entrar na voz: ' + (err && err.message ? err.message : err));
+      return false;
+    } finally {
+      entrandoNaVoz = null;
     }
+  }
+
+  function sairVoz() {
+    if (!meuStream) return;
+    if (RPG.screenshare && RPG.screenshare.estaTransmitindo && RPG.screenshare.estaTransmitindo()) {
+      RPG.screenshare.pararTransmissao(true);
+    }
+    meuStream.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+    meuStream = null;
+    semMicrofone = false;
+    mutado = false;
+    ensurdecido = false;
+    Array.from(chamadas.keys()).forEach((pid) => limparChamada(pid));
+    Array.from(audiosRemotos.keys()).forEach((pid) => desconectarAudioRemoto(pid));
+    analisadores.clear();
+    processarChamadasPendentes();
+    if (RPG.voiceSettings) RPG.voiceSettings.soltarPtt();
+    atualizarBotoesVoz();
+  }
+
+  // Botão da barra lateral do RPG: no grupo, entra e sai do canal de voz do grupo
+  async function alternarVoz() {
+    if (RPG.emGrupo() && RPG.groups) {
+      if (meuStream) await RPG.groups.sairCanalVoz();
+      else await RPG.groups.entrarCanalVoz('');
+      return;
+    }
+    if (meuStream) sairVoz();
+    else if (await entrarVoz()) {
+      if (!semMicrofone) RPG.logSistema('Microfone conectado!');
+    }
+    atualizarMeuStatus();
+    sincronizarChamadasVoz();
   }
 
   function alternarMute() {
     if (!meuStream) return;
-    const btnMutar = document.getElementById('btn-mutar');
-    mutado = !mutado;
+    // Falar de novo com o áudio geral desligado religa os dois, como no Discord
+    if (ensurdecido) {
+      ensurdecido = false;
+      mutado = false;
+      audiosRemotos.forEach((_, pid) => aplicarGanhoPeer(pid));
+    } else {
+      mutado = !mutado;
+    }
     aplicarEstadoMicrofone();
-    btnMutar.textContent = mutado ? '🔊' : '🔇';
-    btnMutar.className = mutado ? 'btn-red' : 'btn-sec';
+    atualizarBotoesVoz();
+    atualizarMeuStatus();
+  }
+
+  // Desliga tudo que eu ouço da voz (e o meu microfone junto)
+  function alternarEnsurdecer() {
+    if (!meuStream) return;
+    ensurdecido = !ensurdecido;
+    if (ensurdecido) {
+      mutadoAntesDeEnsurdecer = mutado;
+      mutado = true;
+    } else {
+      mutado = mutadoAntesDeEnsurdecer;
+    }
+    audiosRemotos.forEach((_, pid) => aplicarGanhoPeer(pid));
+    aplicarEstadoMicrofone();
+    atualizarBotoesVoz();
     atualizarMeuStatus();
   }
 
@@ -2194,7 +2564,7 @@ window.RPG.net = (function () {
         }
       }
       if (card) card.classList.toggle('falando', falandoAgora);
-      if (RPG.groups && RPG.state.appMode === 'discord') {
+      if (RPG.groups && RPG.emGrupo()) {
         RPG.groups.atualizarIndicadorFalando(id, falandoAgora);
       }
     });
@@ -2210,6 +2580,11 @@ window.RPG.net = (function () {
         m.stale = true;
       }
       metricasRede.set(pid, m);
+      // Conexão morta que o navegador ainda não percebeu (PC suspenso, Wi-Fi trocado): encerra para reconectar
+      if (m.lastPongAt && (agora - m.lastPongAt) > HEARTBEAT_MORTO_MS) {
+        try { conn.close(); } catch (e) {}
+        return;
+      }
       try {
         conn.send({ tipo: 'NET_PING', ts: agora });
       } catch (e) {}
@@ -2224,28 +2599,33 @@ window.RPG.net = (function () {
     RPG.state.peerId = id;
     document.getElementById('meu-id').textContent = id;
     document.getElementById('btn-copiar-link').disabled = false;
-    RPG.state.participantes[id] = { nome: RPG.getNome(), naVoz: !!meuStream, mutado };
-    renderizarParticipantes();
+    atualizarMeuStatus();
     atualizarBadgeRole();
+    if (conexaoAguardandoId) {
+      conexaoAguardandoId = '';
+      abrirConexaoComMestre(jaConectouAoMestre);
+      return;
+    }
+    if (RPG.emGrupo()) return;
 
     // Auto-conexão via Link de Convite (?sala=ID_DO_MESTRE) somente se o Launcher não estiver aberto
     const salaUrl = new URLSearchParams(window.location.search).get('sala');
     const launcherAberto = !!(RPG.launcher && RPG.launcher.estaAberto && RPG.launcher.estaAberto());
-    if (salaUrl && salaUrl !== id && !jaConectouAoMestre && !launcherAberto) {
+    if (salaUrl && salaUrl !== id && !jaConectouAoMestre && !launcherAberto && !tentativaConexaoAtiva) {
       document.getElementById('id-destino').value = salaUrl;
       conectarEm(salaUrl);
-    } else if (!jaConectouAoMestre) {
+    } else if (!jaConectouAoMestre && RPG.state.souMestre) {
       RPG.logSistema('Sala pronta! Use "🔗 Convite" para chamar os jogadores.');
     }
   });
 
   peer.on('disconnected', () => {
     if (!peerDisponivel || peer.destroyed) return;
-    if (tentativasSinalizacao < 5 && typeof peer.reconnect === 'function') {
+    if (typeof peer.reconnect === 'function') {
       const espera = RECONNECT_BACKOFFS[Math.min(tentativasSinalizacao, RECONNECT_BACKOFFS.length - 1)];
       tentativasSinalizacao++;
       if (!signalReconnectTimer) {
-        RPG.logSistema('⚠️ Sinalização P2P oscilou — reconectando automaticamente...');
+        if (tentativasSinalizacao === 1) RPG.logSistema('⚠️ Sinalização P2P oscilou — reconectando automaticamente...');
         signalReconnectTimer = setTimeout(() => {
           signalReconnectTimer = null;
           if (peer.disconnected && !peer.destroyed) {
@@ -2254,26 +2634,42 @@ window.RPG.net = (function () {
         }, espera);
       }
     }
-    if (!RPG.state.souMestre && jaConectouAoMestre && !desconexaoIntencional && (!mestrePeerId || !conexoes.has(mestrePeerId) || !conexoes.get(mestrePeerId).open)) {
-      agendarReconexaoMestre(false);
-    }
   });
 
   peer.on('error', (err) => {
     const tipo = err && err.type ? err.type : 'desconhecido';
-    if (reconectando && !RPG.state.souMestre && jaConectouAoMestre && !desconexaoIntencional) {
-      agendarReconexaoMestre(false);
+    if (tipo === 'peer-unavailable') {
+      const texto = String((err && err.message) || '');
+      if (!RPG.state.souMestre && mestrePeerId && texto.includes(mestrePeerId)) {
+        tratarFalhaConexao('❌ Não encontrei a sala desse Mestre (o app dele está aberto?). Você voltou ao modo Mestre.');
+      } else {
+        // Quem eu chamei para voz ou tela não respondeu: libera a vaga para tentar de novo
+        Array.from(chamadas.keys()).filter((pid) => texto.includes(pid)).forEach((pid) => {
+          limparChamada(pid);
+          setTimeout(sincronizarChamadasVoz, 3000);
+        });
+        Array.from(chamadasTelaSaida.keys()).filter((pid) => texto.includes(pid)).forEach((pid) => {
+          encerrarTelaEnviada(pid);
+          setTimeout(sincronizarChamadasTela, 3000);
+        });
+      }
       return;
     }
-    if (tentativaConexaoAtiva && !RPG.state.souMestre && (tipo === 'peer-unavailable' || tipo === 'network' || tipo === 'disconnected')) {
-      restaurarModoMestre(`❌ Não foi possível conectar (${tipo}). Você voltou ao modo Mestre.`);
+    if (!RPG.state.souMestre && tentativaConexaoAtiva && (tipo === 'network' || tipo === 'disconnected' || tipo === 'socket-error' || tipo === 'server-error')) {
+      tratarFalhaConexao(`❌ Não foi possível conectar (${tipo}). Você voltou ao modo Mestre.`);
       return;
     }
     RPG.logSistema('Erro P2P: ' + tipo);
   });
-  peer.on('connection', (conn) => configurarConexao(conn, false));
+  peer.on('connection', (conn) => receberConexao(conn));
   peer.on('call', (call) => {
     tratarChamadaRecebida(call);
+  });
+
+  // Ao fechar o app, libera o código do grupo e avisa os outros na hora
+  window.addEventListener('beforeunload', () => {
+    conexoes.clear();
+    [groupHostPeer, peer].forEach((p) => { try { if (p && p.destroy) p.destroy(); } catch (e) {} });
   });
 
   const btnReconectarAgora = document.getElementById('btn-reconectar-agora');
@@ -2305,32 +2701,36 @@ window.RPG.net = (function () {
   }
 
   function copiarConvite() {
+    if (RPG.emGrupo() && RPG.groups) { RPG.groups.copiarConviteGrupo(document.getElementById('btn-copiar-link')); return; }
     if (!RPG.state.souMestre || !peer.id) return;
     const btn = document.getElementById('btn-copiar-link');
     const isWeb = location.protocol.startsWith('http');
     const texto = isWeb ? `${location.origin}${location.pathname}?sala=${peer.id}` : peer.id;
-    const confirmar = (ok) => {
+    copiarTexto(texto).then((ok) => {
       if (!btn) return;
       btn.textContent = ok ? (isWeb ? 'Link copiado!' : 'ID copiado!') : 'Erro ao copiar';
       setTimeout(() => (btn.textContent = '🔗 Convite'), 1800);
-    };
+    });
+  }
 
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      navigator.clipboard.writeText(texto)
-        .then(() => confirmar(true))
-        .catch(() => confirmar(copiarFallback(texto)));
-    } else {
-      confirmar(copiarFallback(texto));
-    }
+  async function copiarTexto(texto) {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(texto);
+        return true;
+      }
+    } catch (e) {}
+    return copiarFallback(texto);
   }
 
   return {
-    conectarEm, sairDaSala, reconectarAgora, hospedarGrupo, conectarEmGrupo, definirCanalVoz,
+    conectarEm, sairDaSala, reconectarAgora, hospedarGrupo, conectarEmGrupo, encerrarSessaoGrupo, definirCanalVoz,
     iniciarTransmissaoTela, pararTransmissaoTela, pararDeAssistirTela, solicitarAssistirTela,
     sincronizarChamadasTela, peerPodeReceberTela,
     enviarParaTodos, enviarParaPeer, enviarParaMestre, enviarImagemEmChunks, enviarAudioEmChunks,
-    atualizarMeuStatus, alternarVoz, alternarMute, copiarConvite, renderizarParticipantes,
+    atualizarMeuStatus, entrarVoz, sairVoz, alternarVoz, alternarMute, alternarEnsurdecer, copiarConvite, copiarTexto, renderizarParticipantes,
     decidirEntrada, expulsarParticipante, sincronizarEstadoCompletoParaTodos,
+    enviarMesaParaTodos, adiarRenderSeArrastando,
     aplicarEstadoMicrofone, trocarDispositivoEntrada, aplicarDispositivoSaida,
     definirVolumePeer, alternarMuteLocalPeer, obterPrefVolumePeer,
     calcularInfoLatencia, atualizarBadgesLatencia, peerPodeOuvirNoCanal,
@@ -2349,6 +2749,21 @@ window.RPG.net = (function () {
       if (m) { m.lastPongAt = Date.now() - 20000; m.stale = true; atualizarBadgesLatencia(); }
     },
     estaNaVoz: () => !!meuStream,
-    estaMutadoVoz: () => !!mutado
+    estaMutadoVoz: () => !!mutado,
+    estaEnsurdecido: () => !!ensurdecido,
+    estaSemMicrofone: () => !!meuStream && semMicrofone,
+    _diagnostico: () => ({
+      peerId: peer.id,
+      grupoNoAr: !!(groupHostPeer && groupHostPeer.open),
+      conexoes: Array.from(conexoes.entries()).map(([p, c]) => [p, !!c.open]),
+      voz: Array.from(chamadas.keys()),
+      audios: Array.from(audiosRemotos.keys()),
+      telasSaida: Array.from(chamadasTelaSaida.keys()),
+      telasEntrada: Array.from(chamadasTelaEntrada.keys()),
+      hostPeerIdReal,
+      mestrePeerId,
+      salaConfirmada,
+      reconectando
+    })
   };
 })();

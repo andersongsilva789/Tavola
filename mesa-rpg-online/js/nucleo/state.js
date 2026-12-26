@@ -31,6 +31,9 @@ window.RPG.DEFAULT_SHEET = {
   avatarUrl: '',
   magiasConhecidas: [],
   spellSlots: {},
+  slotsUsados: {}, // { [círculo]: espaços já gastos }
+  dadosVidaUsados: 0,
+  especializacoes: {}, // { [períciaId]: true } — dobra o bônus de proficiência
   level1Snapshot: null,
   levelHistory: [],
   pendingLevelUp: null,
@@ -55,7 +58,9 @@ window.RPG.DEFAULT_AUDIO_PREFS = {
 };
 
 window.RPG.state = {
-  appMode: 'rpg', // 'rpg' | 'discord'
+  appMode: 'rpg', // Layout visível: 'rpg' (mesa) | 'discord' (grupo). Só muda a tela, nunca a conexão.
+  sessao: 'mesa', // Sessão de rede: 'mesa' (sala RPG avulsa pelo ID) | 'grupo' (grupo com canais de voz e texto)
+  modoRpgGrupo: false, // true quando o dono do grupo ativou o Modo RPG para todos
   activeGroupId: null,
   voiceChannelId: '',
   profile: null,
@@ -91,12 +96,22 @@ window.RPG.state = {
   monsterFavorites: []
 };
 
+// Verdadeiro quando a conexão atual é de um grupo (canais isolados), não importa qual tela está aberta
+window.RPG.emGrupo = function () {
+  return RPG.state.sessao === 'grupo';
+};
+
 window.RPG.esc = function (str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+};
+
+// Primeira letra para avatares; nunca quebra com nome vazio ou só com espaços
+window.RPG.inicial = function (nome) {
+  return (Array.from(String(nome ?? '').trim())[0] || '?').toUpperCase();
 };
 
 window.RPG.mod = function (valor) {
@@ -126,21 +141,63 @@ window.RPG.saveLocal = function () {
     localStorage.setItem('rpg_monster_favorites', JSON.stringify(RPG.state.monsterFavorites || []));
     localStorage.setItem('rpg_audio_prefs', JSON.stringify(RPG.state.audioPrefs || RPG.DEFAULT_AUDIO_PREFS));
 
+    // Só quem é Mestre grava a mesa: o jogador recebe a mesa do Mestre e não pode apagar a dele próprio
+    if (RPG.state.souMestre) RPG.salvarMesaLocal();
+  } catch (e) {}
+};
+
+// Tokens, retratos, mapa, névoa, áreas e iniciativa da mesa do Mestre
+window.RPG.salvarMesaLocal = function () {
+  try {
     // Persiste tokens leves (sem Base64) e limpa imagens órfãs do cache local
     localStorage.setItem('rpg_tokens_vtt', JSON.stringify(RPG.state.tokens || {}));
-    const hashesEmUso = new Set(
-      Object.values(RPG.state.tokens || {})
-        .map((t) => t && t.imgHash)
-        .filter(Boolean)
-    );
     const imgsAtivas = {};
-    hashesEmUso.forEach((h) => {
-      if (RPG.state.tokenImages && RPG.state.tokenImages[h]) {
-        imgsAtivas[h] = RPG.state.tokenImages[h];
-      }
+    Object.values(RPG.state.tokens || {}).forEach((t) => {
+      const h = t && t.imgHash;
+      if (h && RPG.state.tokenImages && RPG.state.tokenImages[h]) imgsAtivas[h] = RPG.state.tokenImages[h];
     });
-    localStorage.setItem('rpg_token_images', JSON.stringify(imgsAtivas));
     localStorage.setItem('rpg_mapa_preset', RPG.state.mapaPresetId || '');
+    localStorage.setItem('rpg_mesa_estado', JSON.stringify({
+      fogEnabled: !!RPG.state.fogEnabled,
+      fogRevealed: RPG.state.fogRevealed || [],
+      templates: RPG.state.templates || [],
+      iniciativa: RPG.state.iniciativa || [],
+      iniciativaRodada: RPG.state.iniciativaRodada || 1,
+      battleMode: !!RPG.state.battleMode
+    }));
+    // Por último, por ser o maior: se faltar espaço, o resto da mesa já está salvo
+    localStorage.setItem('rpg_token_images', JSON.stringify(imgsAtivas));
+  } catch (e) {}
+};
+
+window.RPG.carregarMesaLocal = function () {
+  try {
+    const tk = localStorage.getItem('rpg_tokens_vtt');
+    if (tk) {
+      const parsedTk = JSON.parse(tk);
+      // Um mapa sem tokens também é um estado válido (o Mestre pode ter apagado todos)
+      if (parsedTk && typeof parsedTk === 'object') {
+        Object.values(parsedTk).forEach((t) => {
+          if (t && !Array.isArray(t.conditions)) t.conditions = [];
+        });
+        RPG.state.tokens = parsedTk;
+      }
+    }
+    const ti = localStorage.getItem('rpg_token_images');
+    if (ti) {
+      const parsedTi = JSON.parse(ti);
+      if (parsedTi && typeof parsedTi === 'object') {
+        RPG.state.tokenImages = Object.assign({}, RPG.state.tokenImages, parsedTi);
+      }
+    }
+    RPG.state.mapaPresetId = localStorage.getItem('rpg_mapa_preset') || null;
+    const me = JSON.parse(localStorage.getItem('rpg_mesa_estado') || '{}') || {};
+    RPG.state.fogEnabled = !!me.fogEnabled;
+    RPG.state.fogRevealed = Array.isArray(me.fogRevealed) ? me.fogRevealed : [];
+    RPG.state.templates = Array.isArray(me.templates) ? me.templates : [];
+    RPG.state.iniciativa = Array.isArray(me.iniciativa) ? me.iniciativa : [];
+    RPG.state.iniciativaRodada = Math.max(1, Number(me.iniciativaRodada) || 1);
+    RPG.state.battleMode = !!me.battleMode;
   } catch (e) {}
 };
 
@@ -156,6 +213,8 @@ window.RPG.mergeSheet = function (parcial) {
   if (!Array.isArray(merged.magiasConhecidas)) merged.magiasConhecidas = [];
   if (!Array.isArray(merged.levelHistory)) merged.levelHistory = [];
   if (!merged.spellSlots || typeof merged.spellSlots !== 'object') merged.spellSlots = {};
+  if (!merged.slotsUsados || typeof merged.slotsUsados !== 'object') merged.slotsUsados = {};
+  if (!merged.especializacoes || typeof merged.especializacoes !== 'object') merged.especializacoes = {};
   if (!Array.isArray(merged.morteSucessos) || merged.morteSucessos.length !== 3) merged.morteSucessos = base.morteSucessos;
   if (!Array.isArray(merged.morteFalhas) || merged.morteFalhas.length !== 3) merged.morteFalhas = base.morteFalhas;
   return merged;
@@ -180,71 +239,97 @@ window.RPG.loadLocal = function () {
     if (mf) RPG.state.monsterFavorites = JSON.parse(mf);
     const ap = localStorage.getItem('rpg_audio_prefs');
     if (ap) RPG.state.audioPrefs = Object.assign(JSON.parse(JSON.stringify(RPG.DEFAULT_AUDIO_PREFS)), JSON.parse(ap));
-    const tk = localStorage.getItem('rpg_tokens_vtt');
-    if (tk) {
-      const parsedTk = JSON.parse(tk);
-      if (parsedTk && typeof parsedTk === 'object' && Object.keys(parsedTk).length) {
-        Object.values(parsedTk).forEach((t) => {
-          if (t && !Array.isArray(t.conditions)) t.conditions = [];
-        });
-        RPG.state.tokens = parsedTk;
-      }
-    }
-    const ti = localStorage.getItem('rpg_token_images');
-    if (ti) {
-      const parsedTi = JSON.parse(ti);
-      if (parsedTi && typeof parsedTi === 'object') {
-        RPG.state.tokenImages = parsedTi;
-      }
-    }
-    const mp = localStorage.getItem('rpg_mapa_preset');
-    if (mp) RPG.state.mapaPresetId = mp;
+    RPG.carregarMesaLocal();
   } catch (e) {}
 };
 
+// Lê expressões completas: "d20", "2d20kh1+5", "1d8+1d6+3", "1d20+5 vantagem", "2d6-1".
+// Cada parte vira { sinal, qtd, lados, keepTipo, keepQtd }; os números soltos somam em "mod".
 window.RPG.parsearFormula = function (formula) {
-  const m = String(formula || '').replace(/\s+/g, '').match(/^(\d+)d(\d+)(?:(kh|kl)(\d+))?([+-]\d+)?$/i);
-  if (!m) return null;
-  const qtd = Math.min(50, Math.max(1, parseInt(m[1], 10)));
-  const lados = Math.min(1000, Math.max(2, parseInt(m[2], 10)));
-  const keepTipo = m[3] ? m[3].toLowerCase() : '';
-  const keepQtd = m[4] ? Math.min(qtd, Math.max(1, parseInt(m[4], 10))) : qtd;
-  const mod = m[5] ? parseInt(m[5], 10) : 0;
-  const keepTxt = keepTipo ? `${keepTipo}${keepQtd}` : '';
+  let txt = String(formula || '').toLowerCase().replace(/[−–]/g, '-');
+  let atalho = '';
+  txt = txt.replace(/\b(desvantagem|desv|dis)\b/g, () => { atalho = 'kl'; return ''; });
+  txt = txt.replace(/\b(vantagem|vant|adv)\b/g, () => { atalho = 'kh'; return ''; });
+  txt = txt.replace(/\s+/g, '');
+  if (!txt || txt.length > 120) return null;
+  if (!/^[+-]/.test(txt)) txt = '+' + txt;
+  if (!/^(?:[+-](?:\d*d\d+(?:(?:kh|kl)\d*)?|\d+))+$/.test(txt)) return null;
+
+  const partes = [];
+  let mod = 0;
+  let totalDados = 0;
+  (txt.match(/[+-][^+-]+/g) || []).forEach((termo) => {
+    const sinal = termo[0] === '-' ? -1 : 1;
+    const m = termo.slice(1).match(/^(\d*)d(\d+)(?:(kh|kl)(\d*))?$/);
+    if (!m) {
+      mod += sinal * Math.min(100000, parseInt(termo.slice(1), 10));
+      return;
+    }
+    let qtd = Math.min(50, Math.max(1, parseInt(m[1] || '1', 10)));
+    const lados = Math.min(1000, Math.max(2, parseInt(m[2], 10)));
+    let keepTipo = m[3] || '';
+    let keepQtd = keepTipo ? Math.min(qtd, Math.max(1, parseInt(m[4] || '1', 10))) : qtd;
+    if (atalho && !keepTipo && lados === 20 && qtd === 1) {
+      qtd = 2;
+      keepTipo = atalho;
+      keepQtd = 1;
+      atalho = '';
+    }
+    totalDados += qtd;
+    partes.push({ sinal, qtd, lados, keepTipo, keepQtd });
+  });
+  if (!partes.length || totalDados > 100) return null;
+
+  const dadosTxt = partes.map((p, i) => {
+    const s = p.sinal < 0 ? '-' : i > 0 ? '+' : '';
+    return `${s}${p.qtd}d${p.lados}${p.keepTipo ? p.keepTipo + p.keepQtd : ''}`;
+  }).join('');
   const modTxt = mod > 0 ? `+${mod}` : mod < 0 ? `${mod}` : '';
+  const p0 = partes[0];
   return {
-    qtd,
-    lados,
-    keepTipo,
-    keepQtd,
+    partes,
+    qtd: p0.qtd,
+    lados: p0.lados,
+    keepTipo: p0.keepTipo,
+    keepQtd: p0.keepQtd,
+    totalDados,
     mod,
-    formula: `${qtd}d${lados}${keepTxt}${modTxt}`
+    formula: dadosTxt + modTxt
   };
 };
 
 window.RPG.montarResultadoRolagem = function (parsed, rollsBrutos, origem = 'math') {
   if (!parsed || !Array.isArray(rollsBrutos) || !rollsBrutos.length) return null;
   const rolls = rollsBrutos.map((v) => Math.round(Number(v)));
+  const partes = parsed.partes || [{ sinal: 1, qtd: parsed.qtd, lados: parsed.lados, keepTipo: parsed.keepTipo, keepQtd: parsed.keepQtd }];
 
-  let mantidosIdx = new Set(rolls.map((_, idx) => idx));
-  if ((parsed.keepTipo === 'kh' || parsed.keepTipo === 'kl') && parsed.keepQtd < rolls.length) {
-    const ordenados = rolls.map((val, idx) => ({ val, idx }));
-    ordenados.sort((a, b) => parsed.keepTipo === 'kh' ? (b.val - a.val) : (a.val - b.val));
-    mantidosIdx = new Set(ordenados.slice(0, parsed.keepQtd).map((o) => o.idx));
-  }
+  let pos = 0;
+  let soma = 0;
+  let critTipo = '';
+  const keptRolls = [];
+  const textos = partes.map((p, i) => {
+    const fatia = rolls.slice(pos, pos + p.qtd);
+    pos += p.qtd;
+    let mantidos = new Set(fatia.map((_, idx) => idx));
+    const corta = (p.keepTipo === 'kh' || p.keepTipo === 'kl') && p.keepQtd < fatia.length;
+    if (corta) {
+      const ord = fatia.map((val, idx) => ({ val, idx }));
+      ord.sort((a, b) => p.keepTipo === 'kh' ? (b.val - a.val) : (a.val - b.val));
+      mantidos = new Set(ord.slice(0, p.keepQtd).map((o) => o.idx));
+    }
+    const kept = fatia.filter((_, idx) => mantidos.has(idx));
+    keptRolls.push(...kept);
+    soma += p.sinal * kept.reduce((a, b) => a + b, 0);
+    if (!critTipo && p.lados === 20 && p.sinal > 0 && kept.length === 1) {
+      critTipo = kept[0] === 20 ? 'crit' : kept[0] === 1 ? 'fail' : '';
+    }
+    const s = p.sinal < 0 ? ' - ' : i > 0 ? ' + ' : '';
+    return s + '[' + fatia.map((v, idx) => (mantidos.has(idx) ? String(v) : `(${v})`)).join(', ') + ']';
+  });
 
-  const keptRolls = rolls.filter((_, idx) => mantidosIdx.has(idx));
-  const soma = keptRolls.reduce((a, b) => a + b, 0);
+  const rollsTexto = textos.join('');
   const total = soma + parsed.mod;
   const modTxt = parsed.mod > 0 ? `+${parsed.mod}` : parsed.mod < 0 ? `${parsed.mod}` : '';
-
-  const rollsTexto = (parsed.keepTipo && parsed.keepQtd < rolls.length)
-    ? `[${rolls.map((v, idx) => (mantidosIdx.has(idx) ? String(v) : `(${v})`)).join(', ')}]`
-    : `[${rolls.join(', ')}]`;
-
-  const critTipo = parsed.lados === 20 && keptRolls.length === 1
-    ? (keptRolls[0] === 20 ? 'crit' : keptRolls[0] === 1 ? 'fail' : '')
-    : '';
   const crit = critTipo === 'crit' ? ' 🎯 CRÍTICO!' : critTipo === 'fail' ? ' 💀 FALHA CRÍTICA!' : '';
 
   return {
@@ -264,11 +349,37 @@ window.RPG.montarResultadoRolagem = function (parsed, rollsBrutos, origem = 'mat
   };
 };
 
+// Dobra só os dados (não os modificadores), como manda a regra de acerto crítico
+window.RPG.formulaCritica = function (formula) {
+  const p = RPG.parsearFormula(formula);
+  if (!p) return formula;
+  const dados = p.partes.map((d, i) => `${d.sinal < 0 ? '-' : i > 0 ? '+' : ''}${Math.min(50, d.qtd * 2)}d${d.lados}`).join('');
+  return dados + (p.mod > 0 ? `+${p.mod}` : p.mod < 0 ? `${p.mod}` : '');
+};
+
+// Extrai a primeira expressão de dados de um texto livre, ex.: "10 (2d6+3) cortante" → "2d6+3"
+window.RPG.extrairFormula = function (texto) {
+  const m = String(texto || '').toLowerCase().replace(/[−–]/g, '-').match(/\d*d\d+(?:\s*[+-]\s*(?:\d*d\d+|\d+))*/);
+  return m ? m[0].replace(/\s+/g, '') : '';
+};
+
+window.RPG.dadoAleatorio = function (lados) {
+  if (window.crypto && window.crypto.getRandomValues) {
+    const limite = Math.floor(0x100000000 / lados) * lados;
+    const buf = new Uint32Array(1);
+    do { window.crypto.getRandomValues(buf); } while (buf[0] >= limite);
+    return (buf[0] % lados) + 1;
+  }
+  return Math.floor(Math.random() * lados) + 1;
+};
+
 window.RPG.rolarExpressao = function (formula) {
   const parsed = RPG.parsearFormula(formula);
   if (!parsed) return null;
   const rolls = [];
-  for (let i = 0; i < parsed.qtd; i++) rolls.push(Math.floor(Math.random() * parsed.lados) + 1);
+  parsed.partes.forEach((p) => {
+    for (let i = 0; i < p.qtd; i++) rolls.push(RPG.dadoAleatorio(p.lados));
+  });
   return RPG.montarResultadoRolagem(parsed, rolls, 'math');
 };
 
@@ -276,8 +387,9 @@ window.RPG.rolarExpressaoCom3D = async function (formula, opcoes = {}) {
   const parsed = RPG.parsearFormula(formula);
   if (!parsed) return null;
 
-  // Se 3D estiver ON e disponível, rola a física PRIMEIRO e usa exatamente os valores das faces físicas
-  if (!opcoes.pularFisica3D && RPG.dice3d && RPG.dice3d.rolarFisica3D && RPG.dice3d.isAtivo && RPG.dice3d.isAtivo()) {
+  // Se 3D estiver ON e disponível, rola a física PRIMEIRO e usa exatamente os valores das faces físicas.
+  // Expressões com vários tipos de dado (ex.: 1d8+1d6) usam o sorteio direto.
+  if (!opcoes.pularFisica3D && parsed.partes.length === 1 && RPG.dice3d && RPG.dice3d.rolarFisica3D && RPG.dice3d.isAtivo && RPG.dice3d.isAtivo()) {
     const fisica = await RPG.dice3d.rolarFisica3D(parsed, opcoes);
     if (fisica && Array.isArray(fisica.valores) && fisica.valores.length === parsed.qtd) {
       const res3d = RPG.montarResultadoRolagem(parsed, fisica.valores, '3d');
@@ -289,6 +401,23 @@ window.RPG.rolarExpressaoCom3D = async function (formula, opcoes = {}) {
   }
 
   return RPG.rolarExpressao(formula);
+};
+
+// Converte o resultado para o formato enviado aos outros participantes (chat + dados 3D)
+window.RPG.montarRollData = function (res, autor, label = '', segredo = false) {
+  return {
+    autor,
+    label: label || '',
+    formula: res.formula,
+    qtd: res.qtd,
+    lados: res.lados,
+    mod: res.mod,
+    rolls: res.rolls,
+    rollsTexto: res.rollsTexto,
+    total: res.total,
+    critTipo: res.critTipo || '',
+    segredo: !!segredo
+  };
 };
 
 window.RPG.logSistema = function (msg) {
@@ -317,8 +446,10 @@ window.RPG.mostrarNoChat = function (pacote) {
 };
 
 window.RPG.enviarRolagem = function (label, formula, segredo = false, opcoes = {}) {
-  const parsed = RPG.parsearFormula(formula);
-  if (!parsed) return null;
+  if (!RPG.parsearFormula(formula)) {
+    if (label) RPG.logSistema(`🎲 Não consegui rolar "${label}": a fórmula "${formula || 'vazia'}" não é válida. Use algo como 1d8+3.`);
+    return null;
+  }
 
   return (async () => {
     const res = opcoes.pularFisica3D

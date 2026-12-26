@@ -45,6 +45,19 @@ window.RPG.permissions = (function () {
     return null;
   }
 
+  // Quem reconecta recebe um ID novo. O token volta para a pessoa pelo nome que ela usa na mesa.
+  function devolverTokensAosDonos() {
+    if (!isGM()) return;
+    const participantes = RPG.state.participantes || {};
+    Object.values(RPG.state.tokens || {}).forEach((t) => {
+      if (!t.ownerNome || (t.ownerPeerId && participantes[t.ownerPeerId])) return;
+      const candidatos = Object.keys(participantes).filter((pid) => pid !== RPG.state.peerId && participantes[pid].nome === t.ownerNome);
+      if (candidatos.length !== 1) return;
+      t.ownerPeerId = candidatos[0];
+      if (RPG.net) RPG.net.enviarParaTodos({ tipo: 'TOKEN_UPSERT', token: t });
+    });
+  }
+
   function definirPapel(papel) {
     const ehMestre = papel === 'GM';
     RPG.state.role = ehMestre ? 'GM' : 'PLAYER';
@@ -145,6 +158,7 @@ window.RPG.permissions = (function () {
       RPG.net.enviarParaTodos(pacote);
     }
 
+    if (isGM()) RPG.saveLocal();
     aplicarPermissoesUI();
     if (RPG.vtt) RPG.vtt.desenhar();
   }
@@ -174,6 +188,12 @@ window.RPG.permissions = (function () {
   }
 
   // ===== SOLICITAÇÕES DO JOGADOR (ACTION_REQUEST) =====
+  // Magia cancelada ou recusada não gasta o espaço
+  function devolverEspacoDoPedido() {
+    const req = RPG.state.myPendingAction;
+    if (req && req.espacoGasto && RPG.sheet && RPG.sheet.devolverEspaco) RPG.sheet.devolverEspaco(req.espacoGasto);
+  }
+
   function enviarSolicitacaoAoMestre(req) {
     if (isGM()) return false;
     if (!RPG.state.battleMode) return false;
@@ -183,6 +203,7 @@ window.RPG.permissions = (function () {
       RPG.net.enviarParaMestre({ tipo: 'ACTION_CANCEL', requestId: RPG.state.myPendingAction.id });
     }
 
+    devolverEspacoDoPedido();
     RPG.state.myPendingAction = req;
     atualizarBarraPendenteJogador();
     if (RPG.net) RPG.net.enviarParaMestre({ tipo: 'ACTION_REQUEST', request: req });
@@ -213,7 +234,7 @@ window.RPG.permissions = (function () {
     return enviarSolicitacaoAoMestre(req);
   }
 
-  function solicitarAcao({ tokenId = '', tokenName = '', actionType = 'Ação', targetName = '', description = '', rollFormula = '', rollLabel = '', economySlot = 'action' }) {
+  function solicitarAcao({ tokenId = '', tokenName = '', actionType = 'Ação', targetId = '', targetName = '', description = '', rollFormula = '', damageFormula = '', damageType = '', rollLabel = '', economySlot = 'action', espacoGasto = '' }) {
     if (isGM() || !RPG.state.battleMode) return false;
     const tok = (tokenId && RPG.state.tokens[tokenId]) || obterMeuTokenPrincipal();
     const charName = tokenName || (tok && tok.nome) || (RPG.state.sheet && RPG.state.sheet.nome) || RPG.getNome();
@@ -228,7 +249,11 @@ window.RPG.permissions = (function () {
       tokenName: charName,
       kind: 'action',
       actionType,
+      espacoGasto,
+      targetId,
       targetName,
+      damageFormula: String(damageFormula || '').trim(),
+      damageType: String(damageType || '').trim(),
       description: descLimpa,
       rollFormula: String(rollFormula || '').trim(),
       rollLabel: String(rollLabel || '').trim(),
@@ -241,6 +266,7 @@ window.RPG.permissions = (function () {
   function cancelarMeuPedido() {
     const req = RPG.state.myPendingAction;
     if (!req) return;
+    devolverEspacoDoPedido();
     RPG.state.myPendingAction = null;
     atualizarBarraPendenteJogador();
     if (RPG.net) RPG.net.enviarParaMestre({ tipo: 'ACTION_CANCEL', requestId: req.id });
@@ -251,6 +277,7 @@ window.RPG.permissions = (function () {
   function receberDecisao(pacote) {
     if (!pacote) return;
     if (RPG.state.myPendingAction && (!pacote.requestId || RPG.state.myPendingAction.id === pacote.requestId)) {
+      if (!pacote.approved) devolverEspacoDoPedido();
       RPG.state.myPendingAction = null;
     }
     atualizarBarraPendenteJogador();
@@ -286,6 +313,16 @@ window.RPG.permissions = (function () {
       seguro.tokenName = tok.nome;
       seguro.fromX = tok.x;
       seguro.fromY = tok.y;
+    } else {
+      // Textos de tamanho limitado, fórmulas válidas e alvo que existe de verdade
+      ['tokenName', 'actionType', 'targetName', 'rollLabel', 'damageType'].forEach((k) => { seguro[k] = String(seguro[k] || '').slice(0, 80); });
+      ['description', 'summary'].forEach((k) => { seguro[k] = String(seguro[k] || '').slice(0, 400); });
+      ['rollFormula', 'damageFormula'].forEach((k) => {
+        seguro[k] = RPG.parsearFormula(seguro[k]) ? String(seguro[k]) : '';
+      });
+      const alvo = RPG.state.tokens[seguro.targetId];
+      seguro.targetId = alvo ? alvo.id : '';
+      if (alvo) seguro.targetName = alvo.nome;
     }
 
     // Evita duplicata por ID
@@ -340,43 +377,24 @@ window.RPG.permissions = (function () {
           if (RPG.net) RPG.net.enviarParaTodos(chatPkt);
         }
       } else {
-        let textoChat = `Mestre aprovou ${req.actionType} de ${req.tokenName} (${req.playerName})${req.targetName ? ' em ' + req.targetName : ''}: ${req.description}`;
-        let tipoPkt = req.actionType === 'Magia' ? 'magia' : 'chat';
-        let rollData = null;
-        let resRoll = null;
-        if (req.rollFormula) {
-          resRoll = RPG.rolarExpressaoCom3D
-            ? await RPG.rolarExpressaoCom3D(req.rollFormula, { segredo: false })
-            : RPG.rolarExpressao(req.rollFormula);
-          if (resRoll) {
-            tipoPkt = 'dado';
-            textoChat += ` • Rolagem: ${resRoll.texto}`;
-            rollData = {
-              autor: req.tokenName || req.playerName,
-              label: req.rollLabel || req.actionType || 'Ação',
-              formula: resRoll.formula,
-              qtd: resRoll.qtd,
-              lados: resRoll.lados,
-              mod: resRoll.mod,
-              rolls: resRoll.rolls,
-              rollsTexto: resRoll.rollsTexto,
-              total: resRoll.total,
-              critTipo: resRoll.critTipo || '',
-              segredo: false
-            };
-          }
+        const prefixo = `${req.actionType} de ${req.tokenName} (${req.playerName})${req.targetName ? ' em ' + req.targetName : ''}: ${req.description}`;
+        if (req.rollFormula || req.damageFormula) {
+          await RPG.combat.resolverAtaque({
+            ator: req.tokenName || req.playerName,
+            autorChat: req.playerName,
+            alvoId: req.targetId,
+            alvoNome: req.targetName,
+            rotulo: req.rollLabel || req.actionType || 'Ação',
+            formulaAtaque: req.rollFormula,
+            formulaDano: req.damageFormula,
+            tipoDano: req.damageType,
+            prefixo
+          });
+        } else {
+          const chatPkt = { tipo: req.actionType === 'Magia' ? 'magia' : 'chat', autor: req.playerName, texto: prefixo };
+          RPG.mostrarNoChat(chatPkt);
+          if (RPG.net) RPG.net.enviarParaTodos(chatPkt);
         }
-        const chatPkt = { tipo: tipoPkt, autor: req.playerName, texto: textoChat };
-        if (rollData) chatPkt.rollData = rollData;
-        RPG.mostrarNoChat(chatPkt);
-        if (rollData && RPG.dice3d) {
-          if (resRoll && resRoll.origem === '3d') {
-            RPG.dice3d.exibirResultadoAposFisica(rollData, resRoll.diceSeq);
-          } else {
-            RPG.dice3d.mostrarResultadoRemoto(rollData);
-          }
-        }
-        if (RPG.net) RPG.net.enviarParaTodos(chatPkt);
       }
     } else {
       RPG.logSistema(`❌ Você recusou o pedido de ${req.playerName} (${req.summary})${motivo ? ': ' + motivo : ''}`);
@@ -420,7 +438,7 @@ window.RPG.permissions = (function () {
       const badgeTipo = req.kind === 'move' ? '👣 Movimento' : `⚔️ ${esc(req.actionType || 'Ação')}`;
       const detalhe = req.kind === 'move'
         ? `Distância: <strong>${req.distMeters}m</strong> (${req.distSquares} quadrados)`
-        : `${req.targetName ? `Alvo: <strong>${esc(req.targetName)}</strong> • ` : ''}${esc(req.description)}${req.rollFormula ? ` <code>${esc(req.rollFormula)}</code>` : ''}`;
+        : `${req.targetName ? `Alvo: <strong>${esc(req.targetName)}</strong> • ` : ''}${esc(req.description)}${req.rollFormula ? ` <code>${esc(req.rollFormula)}</code>` : ''}${req.damageFormula ? ` • Dano <code>${esc(req.damageFormula)}</code>` : ''}`;
 
       return `
         <div class="gm-approval-item" data-req-card="${esc(req.id)}">
@@ -582,6 +600,7 @@ window.RPG.permissions = (function () {
     podeControlarToken,
     podeMoverTokenDireto,
     obterMeuTokenPrincipal,
+    devolverTokensAosDonos,
     definirPapel,
     aplicarPermissoesUI,
     definirModoBatalha,

@@ -10,7 +10,15 @@ window.RPG.groups = (function () {
   let canalVozAtivoId = '';
   let mensagensPorGrupo = {}; // { [groupId]: { [channelId]: [...] } }
   let naoLidasPorGrupo = {};  // { [groupId]: { [channelId]: count } }
-  let senhaPendenteEntrada = '';
+  const MSGS_KEY = 'rpg_v2_group_msgs_enc';
+  const MAX_MSGS_CANAL = 200;
+  const MAX_MSGS_HISTORICO = 60; // por canal, enviado a quem entra
+  const senhasSessao = new Map(); // groupId -> senha digitada (só na memória, some ao fechar o app)
+  let senhaEmTeste = '';
+  let erroSenha = '';
+  let ultimoCanalVozId = '';
+  let statusConexao = { tipo: '', texto: '' };
+  let salvarMsgsTimer = null;
   let tipoNovoCanal = 'text';
   let audioPanelOrigParent = null;
   let audioPanelOrigNext = null;
@@ -82,6 +90,7 @@ window.RPG.groups = (function () {
     } else {
       grupos = [];
     }
+    await carregarMensagens();
     return grupos;
   }
 
@@ -93,6 +102,33 @@ window.RPG.groups = (function () {
       RPG.launcher.renderListaGruposLauncher();
     }
     renderListaIconesGrupos();
+  }
+
+  // Histórico do chat fica salvo (criptografado) neste computador
+  async function carregarMensagens() {
+    const salvo = RPG.security && RPG.security.loadEncryptedStorage ? await RPG.security.loadEncryptedStorage(MSGS_KEY) : null;
+    if (!salvo || typeof salvo !== 'object') return;
+    grupos.forEach((g) => {
+      if (salvo[g.id] && typeof salvo[g.id] === 'object') mensagensPorGrupo[g.id] = salvo[g.id];
+    });
+  }
+
+  function agendarSalvarMensagens() {
+    if (salvarMsgsTimer || !RPG.security || !RPG.security.saveEncryptedStorage) return;
+    salvarMsgsTimer = setTimeout(() => {
+      salvarMsgsTimer = null;
+      const paraSalvar = {};
+      grupos.forEach((g) => {
+        const canais = mensagensPorGrupo[g.id];
+        if (!canais) return;
+        paraSalvar[g.id] = {};
+        g.channels.filter((c) => c.type === 'text').forEach((c) => {
+          const msgs = (canais[c.id] || []).filter((m) => !m.sistema).slice(-100);
+          if (msgs.length) paraSalvar[g.id][c.id] = msgs;
+        });
+      });
+      RPG.security.saveEncryptedStorage(MSGS_KEY, paraSalvar);
+    }, 1200);
   }
 
   function obterGrupoAtivo() {
@@ -112,8 +148,8 @@ window.RPG.groups = (function () {
     }
     const vozes = grupo.channels.filter((c) => c.type === 'voice');
     if (canalVozAtivoId && !vozes.some((c) => c.id === canalVozAtivoId)) {
-      canalVozAtivoId = '';
-      if (RPG.net && RPG.net.definirCanalVoz) RPG.net.definirCanalVoz('');
+      sairCanalVoz();
+      avisoSistema('O canal de voz em que você estava foi removido.');
     }
   }
 
@@ -151,7 +187,7 @@ window.RPG.groups = (function () {
     const upper = codigo.toUpperCase();
     const codigoFmt = /^[A-Z]{2,6}-[A-Z0-9]{4,8}$/.test(upper) ? upper : codigo;
     const hostPeerId = codigoParaHostPeerId(codigoFmt);
-    senhaPendenteEntrada = String(senha || '').trim();
+    const senhaLimpa = String(senha || '').trim();
 
     let existente = grupos.find((g) => g.code.toUpperCase() === codigoFmt.toUpperCase() || g.hostPeerId === hostPeerId);
     if (!existente) {
@@ -162,7 +198,7 @@ window.RPG.groups = (function () {
         name: `Grupo ${codigoFmt}`,
         icon: '🎧',
         isOwner: false,
-        hasPassword: !!senhaPendenteEntrada,
+        hasPassword: !!senhaLimpa,
         passwordRecord: null,
         channels: canaisPadrao(),
         createdAt: Date.now()
@@ -171,17 +207,22 @@ window.RPG.groups = (function () {
       await salvar();
     }
 
-    await abrirGrupo(existente.id, senhaPendenteEntrada);
+    await abrirGrupo(existente.id, senhaLimpa);
     return existente;
   }
 
   async function removerGrupoLocal(groupId) {
+    const eraAtivo = grupoAtivoId === groupId;
+    if (eraAtivo && RPG.emGrupo()) await sairDoGrupo();
     grupos = grupos.filter((g) => g.id !== groupId);
-    if (grupoAtivoId === groupId) {
-      grupoAtivoId = grupos.length ? grupos[0].id : null;
-    }
+    delete mensagensPorGrupo[groupId];
+    delete naoLidasPorGrupo[groupId];
+    senhasSessao.delete(groupId);
+    if (eraAtivo) grupoAtivoId = null;
+    agendarSalvarMensagens();
     await salvar();
     renderTudoDiscord();
+    if (eraAtivo && RPG.launcher) RPG.launcher.abrirLauncher();
   }
 
   function moverAudioPanelParaDiscord(paraDiscord) {
@@ -215,26 +256,142 @@ window.RPG.groups = (function () {
       }
     }
 
+    // Clicar no grupo que já está aberto só mostra a tela dele, sem reiniciar a conexão
+    const mesmoGrupo = RPG.emGrupo() && grupoAtivoId === grupo.id;
+    if (!mesmoGrupo) {
+      if (RPG.emGrupo()) await sairCanalVoz();
+      else if (RPG.net && RPG.net.estaNaVoz()) RPG.net.sairVoz();
+      if (RPG.screenshare && RPG.screenshare.estaTransmitindo()) RPG.screenshare.pararTransmissao(true);
+      if (RPG.watchYt) RPG.watchYt.reiniciar();
+      RPG.state.modoRpgGrupo = false;
+      ultimoCanalVozId = '';
+    }
+
     grupoAtivoId = grupo.id;
     RPG.state.activeGroupId = grupo.id;
+    RPG.state.sessao = 'grupo';
+    document.body.classList.add('sessao-grupo');
     garantirBuffersGrupo(grupo.id);
     garantirCanaisAtivosValidos(grupo);
-    senhaPendenteEntrada = String(senhaEntrada || senhaPendenteEntrada || '');
+    if (senhaEntrada) senhasSessao.set(grupo.id, String(senhaEntrada));
 
-    if (RPG.state.appMode !== 'discord') {
-      ativarLayoutDiscord(true);
-    }
+    ativarLayoutDiscord(true);
+    if (!mesmoGrupo && RPG.profile) RPG.profile.definirPreferenciasLauncher({ lastGroupId: grupo.id });
 
     // Conecta ou hospeda via PeerJS usando o código amigável do grupo
     if (RPG.net) {
-      if (grupo.isOwner) {
-        RPG.net.hospedarGrupo(grupo);
-      } else {
-        RPG.net.conectarEmGrupo(grupo.hostPeerId, senhaPendenteEntrada);
-      }
+      if (grupo.isOwner) RPG.net.hospedarGrupo(grupo);
+      else RPG.net.conectarEmGrupo(grupo.hostPeerId);
     }
-
     renderTudoDiscord();
+  }
+
+  // Encerra a sessão do grupo e devolve o app para a mesa avulsa
+  async function sairDoGrupo() {
+    if (!RPG.emGrupo()) return;
+    await sairCanalVoz();
+    if (RPG.watchYt) RPG.watchYt.reiniciar();
+    RPG.state.sessao = 'mesa';
+    RPG.state.modoRpgGrupo = false;
+    RPG.state.activeGroupId = null;
+    document.body.classList.remove('sessao-grupo');
+    if (RPG.net) RPG.net.encerrarSessaoGrupo();
+    definirStatusConexao('', '');
+  }
+
+  // ===== MODO RPG DENTRO DO GRUPO (LIGA E DESLIGA SEM CAIR A CHAMADA) =====
+  // O dono liga para todo mundo; depois cada um entra e volta da mesa quando quiser.
+  function ativarModoRpg() {
+    const grupo = obterGrupoAtivo();
+    if (!RPG.emGrupo() || !grupo) return;
+    if (grupo.isOwner && !RPG.state.modoRpgGrupo) {
+      RPG.state.modoRpgGrupo = true;
+      if (RPG.net) {
+        RPG.net.enviarParaTodos({ tipo: 'RPG_MODE', ativo: true });
+        RPG.net.enviarMesaParaTodos();
+      }
+      avisoSistema('Modo RPG ativado para o grupo. A voz e as transmissões continuam.', '🎲 Modo RPG');
+    }
+    if (!RPG.state.modoRpgGrupo) {
+      avisoSistema('O Modo RPG ainda não foi ativado pelo dono do grupo.', '🎲 Modo RPG');
+      return;
+    }
+    ativarLayoutDiscord(false);
+    if (RPG.permissions) RPG.permissions.aplicarPermissoesUI();
+    if (RPG.tutorial && RPG.tutorial.abrirSePrimeiraVezNoRpg) RPG.tutorial.abrirSePrimeiraVezNoRpg();
+  }
+
+  function encerrarModoRpg() {
+    const grupo = obterGrupoAtivo();
+    if (!RPG.emGrupo() || !grupo || !grupo.isOwner) return;
+    RPG.salvarMesaLocal();
+    RPG.state.modoRpgGrupo = false;
+    if (RPG.net) RPG.net.enviarParaTodos({ tipo: 'RPG_MODE', ativo: false });
+    ativarLayoutDiscord(true);
+    avisoSistema('Modo RPG encerrado. A mesa ficou salva para a próxima vez.', '🎲 Modo RPG');
+  }
+
+  function voltarAoDiscord() {
+    if (RPG.emGrupo()) ativarLayoutDiscord(true);
+  }
+
+  function receberModoRpg(ativo) {
+    const mudou = RPG.state.modoRpgGrupo !== ativo;
+    RPG.state.modoRpgGrupo = ativo;
+    if (mudou && ativo) {
+      avisoSistema('O Mestre ativou o Modo RPG. Clique em "Entrar na mesa" quando quiser jogar.', '🎲 Modo RPG');
+    } else if (mudou && !ativo) {
+      if (RPG.state.appMode === 'rpg') ativarLayoutDiscord(true);
+      avisoSistema('O Mestre encerrou o Modo RPG.', '🎲 Modo RPG');
+    }
+    renderControlesRpg();
+  }
+
+  function renderControlesRpg() {
+    const grupo = obterGrupoAtivo();
+    const dono = !!(grupo && grupo.isOwner);
+    const ativo = !!RPG.state.modoRpgGrupo;
+    const btn = document.getElementById('dc-btn-rpg');
+    const btnFim = document.getElementById('dc-btn-rpg-encerrar');
+    const btnFimMesa = document.getElementById('btn-encerrar-rpg');
+    const aviso = document.getElementById('dc-rpg-banner');
+    if (btn) {
+      btn.textContent = ativo ? '🎲 Abrir mesa de RPG' : '🎲 Ativar Modo RPG';
+      btn.className = ativo ? 'btn-green btn-xs' : 'btn-sec btn-xs';
+      btn.classList.toggle('hidden', !grupo || (!dono && !ativo));
+      btn.title = dono
+        ? 'Abre o tabuleiro, as fichas e os dados para o grupo inteiro, sem sair da chamada'
+        : 'Entrar na mesa de RPG do grupo, sem sair da chamada';
+    }
+    if (btnFim) btnFim.classList.toggle('hidden', !(dono && ativo));
+    if (btnFimMesa) btnFimMesa.classList.toggle('hidden', !(dono && ativo));
+    if (aviso) aviso.classList.toggle('hidden', !(ativo && !dono));
+  }
+
+  // ===== SITUAÇÃO DA CONEXÃO (FAIXA NO TOPO) =====
+  function definirStatusConexao(tipo, texto) {
+    statusConexao = { tipo: tipo || '', texto: texto || '' };
+    const faixa = document.getElementById('dc-conn-banner');
+    const txt = document.getElementById('dc-conn-text');
+    const btn = document.getElementById('dc-conn-retry');
+    const ponto = document.getElementById('dc-conn-dot');
+    const mostrar = tipo === 'conectando' || tipo === 'reconectando' || tipo === 'erro';
+    if (faixa) {
+      faixa.classList.toggle('hidden', !mostrar);
+      faixa.classList.toggle('erro', tipo === 'erro');
+    }
+    if (txt) txt.textContent = texto || '';
+    if (btn) btn.classList.toggle('hidden', tipo === 'conectando');
+    if (ponto) {
+      ponto.className = 'dc-conn-dot ' + (tipo === 'online' ? 'on' : tipo === 'erro' ? 'off' : 'wait');
+      ponto.title = tipo === 'online' ? 'Conectado' : (texto || 'Conectando...');
+    }
+  }
+
+  // Aviso local no chat do grupo (não é enviado a ninguém)
+  function avisoSistema(texto, autor = 'Sistema') {
+    if (!obterGrupoAtivo()) return;
+    registrarMensagemCanal({ channelId: canalTextoAtivoId, autor, texto, sistema: true }, false);
   }
 
   function ativarLayoutDiscord(ativo) {
@@ -246,13 +403,14 @@ window.RPG.groups = (function () {
 
     if (ativo) {
       if (!grupoAtivoId && grupos.length) grupoAtivoId = grupos[0].id;
+      if (naoLidasPorGrupo[grupoAtivoId]) naoLidasPorGrupo[grupoAtivoId][canalTextoAtivoId] = 0;
       renderTudoDiscord();
     } else {
-      // Ao voltar ao modo RPG, limpa restrição de canal de voz para que todos no canal de voz RPG se ouçam
-      canalVozAtivoId = '';
-      if (RPG.net && RPG.net.definirCanalVoz) RPG.net.definirCanalVoz('');
+      renderBotaoVoltar();
       if (RPG.vtt) RPG.vtt.redimensionar();
+      if (RPG.net) RPG.net.renderizarParticipantes();
     }
+    renderControlesRpg();
     if (RPG.screenshare && RPG.screenshare.renderPalcoVideo) {
       RPG.screenshare.renderPalcoVideo();
     }
@@ -317,17 +475,20 @@ window.RPG.groups = (function () {
   async function entrarCanalVoz(channelId) {
     const grupo = obterGrupoAtivo();
     if (!grupo) return;
-    if (!grupo.channels.some((c) => c.id === channelId && c.type === 'voice')) return;
+    // Sem canal escolhido: volta ao último usado ou ao primeiro da lista
+    const vozes = grupo.channels.filter((c) => c.type === 'voice');
+    const alvo = vozes.find((c) => c.id === channelId)
+      || (!channelId && (vozes.find((c) => c.id === ultimoCanalVozId) || vozes[0]));
+    if (!alvo || !RPG.net) return;
+    if (alvo.id === canalVozAtivoId && RPG.net.estaNaVoz()) return;
 
-    canalVozAtivoId = channelId;
-    if (RPG.net) {
-      if (!RPG.net.estaNaVoz()) {
-        await RPG.net.alternarVoz();
-      }
-      if (RPG.net.definirCanalVoz) {
-        RPG.net.definirCanalVoz(channelId);
-      }
-    }
+    const entrou = await RPG.net.entrarVoz();
+    // O usuário pode ter trocado de grupo enquanto o Windows pedia o microfone
+    if (!entrou || obterGrupoAtivo() !== grupo) return;
+
+    canalVozAtivoId = alvo.id;
+    ultimoCanalVozId = alvo.id;
+    RPG.net.definirCanalVoz(alvo.id);
     renderCanais();
     renderPalcoParticipantes();
     renderFooterPerfil();
@@ -336,10 +497,8 @@ window.RPG.groups = (function () {
   async function sairCanalVoz() {
     canalVozAtivoId = '';
     if (RPG.net) {
-      if (RPG.net.definirCanalVoz) RPG.net.definirCanalVoz('');
-      if (RPG.net.estaNaVoz()) {
-        await RPG.net.alternarVoz();
-      }
+      RPG.net.sairVoz();
+      RPG.net.definirCanalVoz('');
     }
     renderCanais();
     renderPalcoParticipantes();
@@ -369,11 +528,13 @@ window.RPG.groups = (function () {
     const lista = mensagensPorGrupo[grupo.id][chId];
     if (lista.some((m) => m.id === entrada.id)) return;
     lista.push(entrada);
-    if (lista.length > 200) lista.splice(0, lista.length - 200);
+    if (lista.length > MAX_MSGS_CANAL) lista.splice(0, lista.length - MAX_MSGS_CANAL);
+    if (!entrada.sistema) agendarSalvarMensagens();
 
-    if (chId !== canalTextoAtivoId) {
-      naoLidasPorGrupo[grupo.id][chId] = (naoLidasPorGrupo[grupo.id][chId] || 0) + 1;
+    if (chId !== canalTextoAtivoId || RPG.state.appMode !== 'discord') {
+      if (!entrada.sistema) naoLidasPorGrupo[grupo.id][chId] = (naoLidasPorGrupo[grupo.id][chId] || 0) + 1;
       renderCanais();
+      renderBotaoVoltar();
     } else {
       renderChatCanal();
     }
@@ -381,6 +542,54 @@ window.RPG.groups = (function () {
     if (propagar && RPG.net && RPG.net.enviarParaTodos) {
       RPG.net.enviarParaTodos({ tipo: 'GROUP_CHAT', msg: entrada });
     }
+  }
+
+  // Na mesa de RPG, o botão de volta mostra quantas mensagens chegaram no grupo
+  function renderBotaoVoltar() {
+    const btn = document.getElementById('btn-voltar-discord');
+    if (!btn) return;
+    const total = Object.values(naoLidasPorGrupo[grupoAtivoId] || {}).reduce((a, b) => a + b, 0);
+    btn.textContent = total ? `🎧 Voltar ao Discord (${total > 99 ? '99+' : total})` : '🎧 Voltar ao Discord';
+  }
+
+  function obterHistoricoMensagens() {
+    const grupo = obterGrupoAtivo();
+    if (!grupo) return [];
+    const canais = mensagensPorGrupo[grupo.id] || {};
+    const todas = [];
+    grupo.channels.filter((c) => c.type === 'text').forEach((c) => {
+      todas.push(...(canais[c.id] || []).filter((m) => !m.sistema).slice(-MAX_MSGS_HISTORICO));
+    });
+    return todas;
+  }
+
+  // Junta o histórico do dono com o que já tenho, em ordem e sem repetir
+  function receberHistoricoMensagens(msgs) {
+    const grupo = obterGrupoAtivo();
+    if (!grupo) return;
+    garantirBuffersGrupo(grupo.id);
+    const canais = mensagensPorGrupo[grupo.id];
+    msgs.slice(0, 2000).forEach((m) => {
+      if (!m || typeof m !== 'object' || !m.id || !grupo.channels.some((c) => c.id === m.channelId && c.type === 'text')) return;
+      const lista = canais[m.channelId] || (canais[m.channelId] = []);
+      if (lista.some((x) => x.id === m.id)) return;
+      lista.push({
+        id: String(m.id).slice(0, 60),
+        channelId: m.channelId,
+        autor: String(m.autor || 'Membro').slice(0, 40),
+        username: String(m.username || '').slice(0, 28),
+        avatar: '',
+        texto: String(m.texto || '').slice(0, 1000),
+        ts: Number(m.ts) || Date.now(),
+        sistema: false
+      });
+    });
+    Object.values(canais).forEach((lista) => {
+      lista.sort((a, b) => a.ts - b.ts);
+      if (lista.length > MAX_MSGS_CANAL) lista.splice(0, lista.length - MAX_MSGS_CANAL);
+    });
+    agendarSalvarMensagens();
+    renderChatCanal();
   }
 
   function enviarMensagemChatDiscord() {
@@ -394,7 +603,7 @@ window.RPG.groups = (function () {
     // Suporte rápido a /r também no chat do Modo Discord
     if (/^\/(r|rolar)\s+/i.test(txt)) {
       const expr = txt.replace(/^\/(r|rolar)\s+/i, '');
-      const res = RPG.rolarFormula ? RPG.rolarFormula(expr) : null;
+      const res = RPG.rolarExpressao(expr);
       if (!res) {
         registrarMensagemCanal({ channelId: canalTextoAtivoId, autor: 'Sistema', texto: 'Formato inválido. Exemplo: /r 2d20+5', sistema: true }, false);
         return;
@@ -403,7 +612,7 @@ window.RPG.groups = (function () {
         channelId: canalTextoAtivoId,
         autor: (prof && prof.displayName) || RPG.getNome(),
         username: (prof && prof.username) || '',
-        texto: `🎲 Rolou ${res.formula}: ${res.rollsTexto}${res.modTxt} = ${res.total}${res.crit}`
+        texto: `🎲 Rolou ${res.texto}`
       }, true);
       return;
     }
@@ -431,11 +640,8 @@ window.RPG.groups = (function () {
 
   function aplicarSnapshotGrupo(snap) {
     if (!snap || !snap.code) return;
-    let grupo = obterGrupoAtivo();
-    if (!grupo) {
-      grupo = grupos.find((g) => g.code.toUpperCase() === String(snap.code).toUpperCase());
-    }
-    if (!grupo) return;
+    const grupo = obterGrupoAtivo();
+    if (!grupo || grupo.isOwner || grupo.code.toUpperCase() !== String(snap.code).toUpperCase()) return;
     grupo.name = String(snap.name || grupo.name).slice(0, 40);
     grupo.icon = String(snap.icon || grupo.icon).slice(0, 4);
     grupo.hasPassword = !!snap.hasPassword;
@@ -465,11 +671,12 @@ window.RPG.groups = (function () {
   }
 
   function solicitarSenhaGrupoChallenge(info, onResponder) {
-    // Se o usuário já digitou a senha ao clicar em Entrar, responde direto
-    if (senhaPendenteEntrada) {
-      const s = senhaPendenteEntrada;
-      senhaPendenteEntrada = '';
-      onResponder(s);
+    // Se a senha já foi digitada nesta sessão (ao entrar ou antes de uma queda), responde direto
+    const grupo = obterGrupoAtivo();
+    const guardada = grupo ? senhasSessao.get(grupo.id) : '';
+    if (guardada) {
+      senhaEmTeste = guardada;
+      onResponder(guardada);
       return;
     }
 
@@ -486,7 +693,11 @@ window.RPG.groups = (function () {
 
     if (title) title.textContent = `🔒 Senha do grupo ${info.groupIcon || '🎧'} ${info.groupName || ''}`;
     inp.value = '';
-    if (err) { err.textContent = ''; err.classList.add('hidden'); }
+    if (err) {
+      err.textContent = erroSenha ? '❌ ' + erroSenha : '';
+      err.classList.toggle('hidden', !erroSenha);
+    }
+    erroSenha = '';
     modal.classList.remove('hidden');
     setTimeout(() => inp.focus(), 50);
 
@@ -495,6 +706,10 @@ window.RPG.groups = (function () {
       btnOk.onclick = null;
       if (btnCancel) btnCancel.onclick = null;
       inp.onkeydown = null;
+      if (val && grupo) {
+        senhaEmTeste = val;
+        senhasSessao.set(grupo.id, val);
+      }
       onResponder(val);
     };
 
@@ -503,18 +718,17 @@ window.RPG.groups = (function () {
     inp.onkeydown = (e) => { if (e.key === 'Enter') finalizar(inp.value.trim()); };
   }
 
+  // A próxima pergunta de senha já abre mostrando o motivo da recusa
   function notificarErroAuthGrupo(motivo) {
-    const err = document.getElementById('gp-auth-error');
-    if (err) {
-      err.textContent = '❌ ' + (motivo || 'Senha incorreta.');
-      err.classList.remove('hidden');
-    }
-    registrarMensagemCanal({
-      channelId: canalTextoAtivoId,
-      autor: '🔒 Acesso',
-      texto: motivo || 'Falha na autenticação do grupo.',
-      sistema: true
-    }, false);
+    const grupo = obterGrupoAtivo();
+    if (grupo && senhasSessao.get(grupo.id) === senhaEmTeste) senhasSessao.delete(grupo.id);
+    erroSenha = motivo || 'Senha incorreta.';
+  }
+
+  function confirmarSenhaAceita() {
+    erroSenha = '';
+    const modal = document.getElementById('group-password-modal');
+    if (modal) modal.classList.add('hidden');
   }
 
   // ===== RENDERIZAÇÃO DO MODO DISCORD (4 ÁREAS) =====
@@ -527,13 +741,14 @@ window.RPG.groups = (function () {
       btn.type = 'button';
       btn.className = 'dc-group-pill' + (g.id === grupoAtivoId ? ' ativo' : '');
       btn.title = `${g.name} (${g.code})${g.hasPassword ? ' 🔒' : ''}`;
-      btn.textContent = g.icon || g.name[0].toUpperCase();
+      btn.textContent = g.icon || (g.name[0] || '?').toUpperCase();
       btn.onclick = () => abrirGrupo(g.id);
       rail.appendChild(btn);
     });
   }
 
   function renderCanais() {
+    if (RPG.net && RPG.net.adiarRenderSeArrastando && RPG.net.adiarRenderSeArrastando()) return;
     const grupo = obterGrupoAtivo();
     const nomeEl = document.getElementById('dc-group-name');
     const codeEl = document.getElementById('dc-group-code');
@@ -668,7 +883,8 @@ window.RPG.groups = (function () {
             }
 
             const ico = document.createElement('span');
-            ico.textContent = info.mutado ? '🔇' : '🎙️';
+            ico.textContent = iconeVoz(info);
+            ico.title = textoVoz(info);
             top.appendChild(ico);
             row.appendChild(top);
 
@@ -724,6 +940,14 @@ window.RPG.groups = (function () {
     }
   }
 
+  function iconeVoz(info) {
+    return info.ensurdecido ? '🙉' : info.semMicrofone ? '👂' : info.mutado ? '🔇' : '🎙️';
+  }
+
+  function textoVoz(info) {
+    return info.ensurdecido ? 'Áudio desligado' : info.semMicrofone ? 'Só ouvindo' : info.mutado ? 'Mutado' : 'Na voz';
+  }
+
   function renderPalcoParticipantes() {
     const grid = document.getElementById('dc-voice-stage-grid');
     const title = document.getElementById('dc-stage-channel-label');
@@ -774,7 +998,7 @@ window.RPG.groups = (function () {
         meta.appendChild(live);
       }
       const st = document.createElement('span');
-      st.textContent = info.mutado ? '🔇 Mutado' : '🎙️ Na voz';
+      st.textContent = `${iconeVoz(info)} ${textoVoz(info)}`;
       meta.appendChild(st);
       if (!ehLocal && RPG.net && RPG.net.calcularInfoLatencia) {
         const lat = RPG.net.calcularInfoLatencia(pid);
@@ -839,9 +1063,17 @@ window.RPG.groups = (function () {
 
     const naVoz = !!(RPG.net && RPG.net.estaNaVoz && RPG.net.estaNaVoz());
     const mutado = !!(RPG.net && RPG.net.estaMutadoVoz && RPG.net.estaMutadoVoz());
+    const surdo = !!(RPG.net && RPG.net.estaEnsurdecido && RPG.net.estaEnsurdecido());
+    const btnSurdo = document.getElementById('dc-btn-deafen');
+    if (btnSurdo) {
+      btnSurdo.disabled = !naVoz;
+      btnSurdo.textContent = surdo ? '🙉' : '🎧';
+      btnSurdo.className = surdo ? 'btn-red btn-xs' : 'btn-sec btn-xs';
+      btnSurdo.title = surdo ? 'Voltar a ouvir a chamada' : 'Desligar o áudio da chamada (e o seu microfone)';
+    }
     if (btnMute) {
       btnMute.disabled = !naVoz;
-      btnMute.textContent = mutado ? '🔊' : '🔇';
+      btnMute.textContent = mutado ? '🔇' : '🎙️';
       btnMute.className = mutado ? 'btn-red btn-xs' : 'btn-sec btn-xs';
       btnMute.title = mutado ? 'Desmutar microfone' : 'Mutar microfone';
     }
@@ -866,6 +1098,7 @@ window.RPG.groups = (function () {
     renderPalcoParticipantes();
     renderChatCanal();
     renderFooterPerfil();
+    renderControlesRpg();
   }
 
   // ===== MODAIS DE CRIAR/ENTRAR EM GRUPO E CRIAR CANAL =====
@@ -925,23 +1158,16 @@ window.RPG.groups = (function () {
     if (modal) modal.classList.add('hidden');
   }
 
-  function copiarConviteGrupo() {
+  async function copiarConviteGrupo(botao = null) {
     const grupo = obterGrupoAtivo();
     if (!grupo) return;
     const isWeb = location.protocol.startsWith('http');
     const texto = isWeb ? `${location.origin}${location.pathname}?grupo=${grupo.code}` : grupo.code;
-    const btn = document.getElementById('dc-btn-copy-invite');
-    const confirmar = () => {
-      if (!btn) return;
-      const orig = btn.textContent;
-      btn.textContent = '✅ Copiado!';
-      setTimeout(() => { btn.textContent = orig; }, 1600);
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(texto).then(confirmar).catch(confirmar);
-    } else {
-      confirmar();
-    }
+    const btn = botao || document.getElementById('dc-btn-copy-invite');
+    const ok = !!(RPG.net && await RPG.net.copiarTexto(texto));
+    if (!btn) return;
+    btn.textContent = ok ? '✅ Copiado!' : grupo.code;
+    setTimeout(() => { btn.textContent = '🔗 Convite'; }, ok ? 1600 : 6000);
   }
 
   function init() {
@@ -949,7 +1175,16 @@ window.RPG.groups = (function () {
     if (btnAddGrp) btnAddGrp.onclick = () => abrirModalGrupo('criar');
 
     const btnCopy = document.getElementById('dc-btn-copy-invite');
-    if (btnCopy) btnCopy.onclick = copiarConviteGrupo;
+    if (btnCopy) btnCopy.onclick = () => copiarConviteGrupo();
+
+    const ligar = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+    ligar('dc-btn-rpg', ativarModoRpg);
+    ligar('dc-rpg-banner-entrar', ativarModoRpg);
+    ligar('dc-btn-rpg-encerrar', encerrarModoRpg);
+    ligar('btn-encerrar-rpg', encerrarModoRpg);
+    ligar('btn-voltar-discord', voltarAoDiscord);
+    ligar('dc-btn-deafen', () => { if (RPG.net) RPG.net.alternarEnsurdecer(); });
+    ligar('dc-conn-retry', () => { if (RPG.net) RPG.net.reconectarAgora(); });
 
     const btnAddTxt = document.getElementById('dc-btn-add-text');
     const btnAddVoz = document.getElementById('dc-btn-add-voice');
@@ -1037,7 +1272,18 @@ window.RPG.groups = (function () {
     entrarEmGrupoPorCodigo,
     removerGrupoLocal,
     abrirGrupo,
+    sairDoGrupo,
     ativarLayoutDiscord,
+    ativarModoRpg,
+    encerrarModoRpg,
+    voltarAoDiscord,
+    receberModoRpg,
+    definirStatusConexao,
+    avisoSistema,
+    obterHistoricoMensagens,
+    receberHistoricoMensagens,
+    confirmarSenhaAceita,
+    copiarConviteGrupo,
     adicionarCanal,
     removerCanal,
     selecionarCanalTexto,
@@ -1059,6 +1305,7 @@ window.RPG.groups = (function () {
     codigoParaHostPeerId,
     getGrupos: () => grupos.slice(),
     getGrupoAtivo: obterGrupoAtivo,
+    getStatusConexao: () => Object.assign({}, statusConexao),
     getCanalTextoAtivoId: () => canalTextoAtivoId,
     getCanalVozAtivoId: () => canalVozAtivoId,
     getMensagensCanal: (gid, cid) => ((mensagensPorGrupo[gid] && mensagensPorGrupo[gid][cid]) || []).slice(),

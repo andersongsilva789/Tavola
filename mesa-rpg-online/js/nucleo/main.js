@@ -42,12 +42,14 @@
 
     if (/^\/(r|rolar)\s+/i.test(txt)) {
       const expr = txt.replace(/^\/(r|rolar)\s+/i, '');
-      if (!RPG.enviarRolagem('', expr, false)) RPG.logSistema('Formato inválido. Exemplo: /r 2d20+5');
+      if (RPG.parsearFormula(expr)) RPG.enviarRolagem('', expr, false);
+      else RPG.logSistema('Formato inválido. Exemplo: /r 2d20+5');
       return;
     }
     if (/^\/gm\s+/i.test(txt)) {
       const expr = txt.replace(/^\/gm\s+/i, '');
-      if (!RPG.enviarRolagem('Segredo', expr, true)) RPG.logSistema('Formato inválido. Exemplo: /gm 1d20+3');
+      if (RPG.parsearFormula(expr)) RPG.enviarRolagem('Segredo', expr, true);
+      else RPG.logSistema('Formato inválido. Exemplo: /gm 1d20+3');
       return;
     }
     if (/^\/a[cç][aã]o\s+/i.test(txt)) {

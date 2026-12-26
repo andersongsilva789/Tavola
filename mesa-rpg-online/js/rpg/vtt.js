@@ -443,9 +443,18 @@ window.RPG.vtt = (function () {
     return Math.floor(v / GRID) * GRID + GRID / 2;
   }
 
+  // Na névoa, o jogador só enxerga (e só clica em) tokens de áreas reveladas ou o próprio token
+  function tokenVisivelParaMim(t) {
+    if (!t) return false;
+    if (RPG.conditions && !RPG.conditions.ehVisivelParaMim(t)) return false;
+    if (!RPG.state.fogEnabled || !RPG.permissions || RPG.permissions.isGM()) return true;
+    if (RPG.permissions.podeControlarToken(t, RPG.state.peerId)) return true;
+    return (RPG.state.fogRevealed || []).some((c) => Math.hypot(c.x - t.x, c.y - t.y) <= c.r + raioToken(t) * 0.5);
+  }
+
   function encontrarToken(wx, wy) {
     return Object.values(RPG.state.tokens).reverse().find((t) => {
-      if (RPG.conditions && !RPG.conditions.ehVisivelParaMim(t)) return false;
+      if (!tokenVisivelParaMim(t)) return false;
       return Math.hypot(wx - t.x, wy - t.y) <= raioToken(t);
     }) || null;
   }
@@ -662,6 +671,10 @@ window.RPG.vtt = (function () {
         ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(bx, by, bw, bh);
         ctx.fillStyle = pct > 0.5 ? '#22c55e' : pct > 0.25 ? '#eab308' : '#ef4444';
         ctx.fillRect(bx, by, bw * pct, bh);
+        if (t.hpTemp > 0) {
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(bx, by - 3, bw * Math.min(1, t.hpTemp / t.hpMax), 3);
+        }
       }
 
       ctx.font = '600 12px system-ui';
@@ -852,13 +865,55 @@ window.RPG.vtt = (function () {
     ctx.restore();
   }
 
+  // Lembra qual mapa de "Meus Mapas" está na mesa, para reabrir igual da próxima vez
+  function lembrarMapaCustom(id) {
+    if (!RPG.state.souMestre) return;
+    try { localStorage.setItem('rpg_mapa_custom_id', id || ''); } catch (e) {}
+  }
+
+  // Mapa novo começa com a névoa fechada: as áreas reveladas eram do mapa anterior
+  function fecharNevoaNoMapaNovo() {
+    if (!(RPG.state.fogRevealed || []).length) return;
+    RPG.state.fogRevealed = [];
+    RPG.saveLocal();
+    desenhar();
+    if (RPG.net) RPG.net.enviarParaTodos({ tipo: 'FOG_UPDATE', fogEnabled: RPG.state.fogEnabled, fogRevealed: [] });
+  }
+
+  // Redesenha tudo a partir de RPG.state (ao abrir o app ou ao voltar a ser Mestre da própria mesa)
+  async function recarregarMesa() {
+    const chkFog = document.getElementById('chk-fog');
+    if (chkFog) chkFog.checked = !!RPG.state.fogEnabled;
+    selecionarToken(null);
+    atualizarBadgeAreas();
+    let customId = '';
+    try { customId = localStorage.getItem('rpg_mapa_custom_id') || ''; } catch (e) {}
+    if (RPG.state.mapaPresetId) {
+      carregarMapaPreset(RPG.state.mapaPresetId);
+      return;
+    }
+    RPG.state.mapaDataUrl = null;
+    mapaImg = null;
+    desenhar();
+    if (!customId || !RPG.state.souMestre) return;
+    const salvo = (await listarMeusMapas()).find((m) => m.id === customId);
+    if (!salvo || !RPG.state.souMestre || RPG.state.mapaPresetId || RPG.state.mapaDataUrl) return;
+    carregarMapaDataUrl(salvo.dataUrl, salvo.id);
+    if (RPG.net && (!RPG.emGrupo() || RPG.state.modoRpgGrupo)) RPG.net.enviarImagemEmChunks('mapa', salvo.dataUrl);
+  }
+
   function carregarMapaDataUrl(dataUrl, customId = null) {
     RPG.state.mapaPresetId = null;
     RPG.state.mapaDataUrl = dataUrl;
     mapaCustomAtivoId = customId;
+    lembrarMapaCustom(customId);
     RPG.saveLocal();
     const img = new Image();
-    img.onload = () => { mapaImg = img; desenhar(); };
+    img.onload = () => {
+      if (RPG.state.mapaDataUrl !== dataUrl) return; // já trocaram de mapa enquanto este carregava
+      mapaImg = img;
+      desenhar();
+    };
     img.src = dataUrl;
   }
 
@@ -870,6 +925,7 @@ window.RPG.vtt = (function () {
     RPG.state.mapaDataUrl = null;
     mapaCustomAtivoId = null;
     mapaImg = canvasPreset;
+    lembrarMapaCustom('');
     RPG.saveLocal();
     desenhar();
     return true;
@@ -880,6 +936,7 @@ window.RPG.vtt = (function () {
     RPG.state.mapaDataUrl = null;
     mapaCustomAtivoId = null;
     mapaImg = null;
+    lembrarMapaCustom('');
     RPG.saveLocal();
     desenhar();
   }
@@ -1057,6 +1114,7 @@ window.RPG.vtt = (function () {
         const presetId = card.dataset.presetMap;
         if (carregarMapaPreset(presetId)) {
           if (RPG.net) RPG.net.enviarParaTodos({ tipo: 'MAP_PRESET', presetId });
+          fecharNevoaNoMapaNovo();
           const meta = RPG.presetMaps && RPG.presetMaps.obterPreset(presetId);
           RPG.logSistema(`🗺️ Terreno carregado: ${meta ? meta.nome : presetId} (sync instantâneo)`);
           fecharGaleriaMapas();
@@ -1093,6 +1151,7 @@ window.RPG.vtt = (function () {
         if (!alvo) return;
         carregarMapaDataUrl(alvo.dataUrl, alvo.id);
         if (RPG.net) RPG.net.enviarImagemEmChunks('mapa', alvo.dataUrl);
+        fecharNevoaNoMapaNovo();
         RPG.logSistema(`🗺️ Mapa enviado: ${alvo.nome} (${alvo.kb || Math.round(alvo.dataUrl.length / 1024)} KB).`);
         fecharGaleriaMapas();
       };
@@ -1193,7 +1252,8 @@ window.RPG.vtt = (function () {
     editDono.value = atual;
   }
 
-  function selecionarToken(id) {
+  // emSincronia: a atualização veio da rede, então o campo que está sendo digitado não é tocado
+  function selecionarToken(id, emSincronia = false) {
     tokenSelId = id;
     const t = RPG.state.tokens[id];
     if (!t || (RPG.permissions && !RPG.permissions.podeControlarToken(t, RPG.state.peerId))) {
@@ -1207,7 +1267,10 @@ window.RPG.vtt = (function () {
       if (RPG.combatBar && RPG.combatBar.render) RPG.combatBar.render();
       return;
     }
-    editNome.value = t.nome; editHp.value = t.hp; editHpMax.value = t.hpMax; editCor.value = t.cor;
+    const editCa = document.getElementById('edit-ca');
+    [[editNome, t.nome], [editHp, t.hp], [editHpMax, t.hpMax], [editCor, t.cor], [editCa, t.ca || '']].forEach(([el, v]) => {
+      if (el && !(emSincronia && document.activeElement === el)) el.value = v;
+    });
     if (editTipo) editTipo.value = RPG.permissions ? RPG.permissions.tipoToken(t) : (t.tipo || 'player');
     atualizarOpcoesDonoToken();
     atualizarBotaoLimparImagem(t);
@@ -1226,7 +1289,7 @@ window.RPG.vtt = (function () {
     if (!RPG.state.tokens[tokenSelId]) {
       selecionarToken(null);
     } else {
-      selecionarToken(tokenSelId);
+      selecionarToken(tokenSelId, true);
     }
   }
 
@@ -1573,6 +1636,7 @@ window.RPG.vtt = (function () {
         RPG.saveLocal();
         RPG.net.enviarParaTodos({ tipo: 'TOKEN_MOVE', id: t.id, x: t.x, y: t.y });
       }
+      if (pintandoFog) RPG.saveLocal();
       arrastandoToken = null; arrastandoPreview = null; arrastandoCam = false; pintandoFog = false;
       if (regua) { regua = null; desenhar(); }
     });
@@ -1603,6 +1667,7 @@ window.RPG.vtt = (function () {
       if (RPG.permissions && !RPG.permissions.isGM()) return;
       limparMapa();
       if (RPG.net) RPG.net.enviarParaTodos({ tipo: 'MAP_PRESET', presetId: '' });
+      fecharNevoaNoMapaNovo();
       RPG.logSistema('🗺️ Mapa limpo (grid padrão).');
       fecharGaleriaMapas();
     };
@@ -1627,6 +1692,7 @@ window.RPG.vtt = (function () {
         await salvarMeuMapa({ id, nome, dataUrl, thumbUrl, kb, criadoEm: Date.now() });
         carregarMapaDataUrl(dataUrl, id);
         if (RPG.net) RPG.net.enviarImagemEmChunks('mapa', dataUrl);
+        fecharNevoaNoMapaNovo();
         RPG.logSistema(`🗺️ Mapa "${nome}" salvo em Meus Mapas e enviado (${kb} KB).`);
         fecharGaleriaMapas();
       });
@@ -1659,7 +1725,8 @@ window.RPG.vtt = (function () {
         id, nome: RPG.state.sheet.nome || RPG.getNome(),
         x: grudarGrid ? snap(cx) : cx, y: grudarGrid ? snap(cy) : cy,
         cor: cores[Math.floor(Math.random() * cores.length)],
-        hp: Number(RPG.state.sheet.pvAtual) || 20, hpMax: Number(RPG.state.sheet.pvMax) || 20,
+        hp: Math.max(0, Number(RPG.state.sheet.pvAtual) || 0), hpMax: Math.max(1, Number(RPG.state.sheet.pvMax) || 1),
+        ca: RPG.combat.caTotalDaFicha(),
         tipo: 'player', ownerPeerId: '', conditions: []
       };
       RPG.state.tokens[id] = tok; selecionarToken(id); RPG.saveLocal(); desenhar();
@@ -1714,12 +1781,12 @@ window.RPG.vtt = (function () {
     document.getElementById('chk-snap').onchange = (e) => { grudarGrid = e.target.checked; };
     document.getElementById('chk-fog').onchange = (e) => {
       if (RPG.permissions && !RPG.permissions.isGM()) { e.target.checked = RPG.state.fogEnabled; return; }
-      RPG.state.fogEnabled = e.target.checked; desenhar();
+      RPG.state.fogEnabled = e.target.checked; RPG.saveLocal(); desenhar();
       RPG.net.enviarParaTodos({ tipo: 'FOG_UPDATE', fogEnabled: RPG.state.fogEnabled, fogRevealed: RPG.state.fogRevealed });
     };
     document.getElementById('btn-fog-reset').onclick = () => {
       if (RPG.permissions && !RPG.permissions.isGM()) return;
-      RPG.state.fogRevealed = []; desenhar();
+      RPG.state.fogRevealed = []; RPG.saveLocal(); desenhar();
       RPG.net.enviarParaTodos({ tipo: 'FOG_UPDATE', fogEnabled: RPG.state.fogEnabled, fogRevealed: [] });
     };
     document.getElementById('btn-zoom-in').onclick = () => { camera.scale = Math.min(3, camera.scale * 1.2); desenhar(); };
@@ -1731,15 +1798,33 @@ window.RPG.vtt = (function () {
       if (RPG.permissions && !RPG.permissions.podeControlarToken(t, RPG.state.peerId)) return;
       t.nome = editNome.value || 'Token'; t.hp = Number(editHp.value) || 0;
       t.hpMax = Number(editHpMax.value) || 0; t.cor = editCor.value;
+      t.ca = Math.max(0, Number(document.getElementById('edit-ca').value) || 0);
       if (RPG.permissions && RPG.permissions.isGM()) {
         if (editTipo) t.tipo = editTipo.value;
-        if (editDono) t.ownerPeerId = editDono.value;
+        if (editDono) {
+          t.ownerPeerId = editDono.value;
+          // O nome fica guardado para devolver o token quando a pessoa reconectar com outro ID
+          const dono = RPG.state.participantes[t.ownerPeerId];
+          if (dono) t.ownerNome = dono.nome;
+          else if (!t.ownerPeerId) t.ownerNome = '';
+        }
       }
       RPG.saveLocal();
       desenhar(); RPG.net.enviarParaTodos({ tipo: 'TOKEN_UPSERT', token: t });
+      RPG.combat.sincronizarTokenParaFicha(t);
       if (RPG.initiative && RPG.initiative.renderBarraVTT) RPG.initiative.renderBarraVTT();
     };
-    [editNome, editHp, editHpMax, editCor].forEach((el) => el.addEventListener('input', salvarTok));
+    // Dano e cura rápidos no token selecionado
+    const aplicarDelta = (sinal) => {
+      const inp = document.getElementById('token-delta');
+      const v = Math.abs(Math.trunc(Number(inp.value) || 0));
+      if (!v || !tokenSelId) return;
+      RPG.combat.alterarPV(tokenSelId, sinal * v);
+      inp.value = '';
+    };
+    document.getElementById('btn-token-dano').onclick = () => aplicarDelta(-1);
+    document.getElementById('btn-token-cura').onclick = () => aplicarDelta(1);
+    [editNome, editHp, editHpMax, editCor, document.getElementById('edit-ca')].forEach((el) => el.addEventListener('input', salvarTok));
     if (editTipo) editTipo.addEventListener('change', salvarTok);
     if (editDono) editDono.addEventListener('change', salvarTok);
 
@@ -1772,8 +1857,7 @@ window.RPG.vtt = (function () {
       if (RPG.initiative && RPG.initiative.renderBarraVTT) RPG.initiative.renderBarraVTT();
     };
 
-    if (RPG.state.mapaPresetId) carregarMapaPreset(RPG.state.mapaPresetId);
-    atualizarBadgeAreas();
+    recarregarMesa();
     redimensionar();
   }
 
@@ -1819,8 +1903,11 @@ window.RPG.vtt = (function () {
         x: pos.x,
         y: pos.y,
         cor: spec.cor || '#ef4444',
-        hp: Number(spec.hp) || 10,
+        hp: Number.isFinite(Number(spec.hp)) ? Math.max(0, Number(spec.hp)) : 10,
         hpMax: Number(spec.hpMax || spec.hp) || 10,
+        hpTemp: Math.max(0, Number(spec.hpTemp) || 0),
+        ca: Math.max(0, Number(spec.ca) || 0),
+        ataques: Array.isArray(spec.ataques) ? spec.ataques : [],
         escala: esc,
         tipo: spec.tipo || 'monster',
         ownerPeerId: spec.ownerPeerId || '',
@@ -1842,8 +1929,10 @@ window.RPG.vtt = (function () {
   function criarOuAtualizarTokenDaFicha(sheet) {
     if (!sheet) return null;
     const nome = (sheet.nome || RPG.getNome() || 'Aventureiro').trim();
-    const hp = Number(sheet.pvAtual) || 10;
-    const hpMax = Math.max(1, Number(sheet.pvMax) || hp);
+    const hpMax = Math.max(1, Number(sheet.pvMax) || 1);
+    const hp = Math.max(0, Number(sheet.pvAtual) || 0); // 0 PV é um valor válido
+    const hpTemp = Math.max(0, Number(sheet.pvTemp) || 0);
+    const ca = RPG.combat.caTotalDaFicha(sheet);
     const cls = (RPG.DATA && RPG.DATA.CLASSES || []).find((c) => c.id === sheet.classeId);
     const cor = (cls && cls.corCard) || '#3b82f6';
     const avatarUrl = sheet.avatarUrl || '';
@@ -1852,7 +1941,7 @@ window.RPG.vtt = (function () {
     const meuId = RPG.state.peerId;
     const souMestre = !RPG.permissions || RPG.permissions.isGM();
 
-    let existente = tokens.find((t) => t.sheetLinked && (!RPG.permissions || RPG.permissions.podeControlarToken(t, meuId)));
+    let existente = RPG.combat.obterTokenDaFicha();
     if (!existente && !souMestre && meuId) {
       existente = tokens.find((t) => t.ownerPeerId === meuId && (!RPG.permissions || !RPG.permissions.ehMonstroOuNpc(t)));
     }
@@ -1864,6 +1953,8 @@ window.RPG.vtt = (function () {
       existente.nome = nome;
       existente.hp = hp;
       existente.hpMax = hpMax;
+      existente.hpTemp = hpTemp;
+      existente.ca = ca;
       existente.cor = cor;
       if (avatarUrl && !existente.imgHash) existente.avatarUrl = avatarUrl;
       existente.sheetLinked = true;
@@ -1886,6 +1977,8 @@ window.RPG.vtt = (function () {
       nome,
       hp,
       hpMax,
+      hpTemp,
+      ca,
       cor,
       escala: 1,
       tipo: 'player',
@@ -1916,6 +2009,8 @@ window.RPG.vtt = (function () {
     criarOuAtualizarTokenDaFicha,
     receberImagemToken,
     sincronizarPainelToken,
+    tokenVisivelParaMim,
+    recarregarMesa,
     atualizarOpcoesDonoToken,
     comprimirAvatarToken,
     obterSrcImagemToken,

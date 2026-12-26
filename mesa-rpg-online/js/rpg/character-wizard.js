@@ -1036,6 +1036,7 @@ window.RPG.wizard = (function () {
       personalidade: draft.personalidade || '',
       avatarUrl,
       magiasConhecidas,
+      spellSlots: RPG.levelup ? RPG.levelup.calcularSpellSlots(cls.id, 1).slots : {},
       moedas: { pc: 0, pp: 0, pe: 0, po: 15, pl: 0 }
     };
 
@@ -1714,7 +1715,7 @@ window.RPG.wizard = (function () {
     if (sub) sub.textContent = 'Passo 5 de 5 • Etapa D — Identidade, Retrato e Resumo Final (Nível 1)';
 
     const previewSrc = draft.portraitUpload ? draft.portraitUpload.dataUrl : (draft.avatarUrl || '');
-    const inicial = (draft.nome || (cls && cls.nome) || '?').trim()[0].toUpperCase();
+    const inicial = RPG.inicial(String(draft.nome || '').trim() || (cls && cls.nome));
 
     body.innerHTML = `
       ${renderPassos(5)}

@@ -18,8 +18,10 @@ window.RPG.watchYt = (function () {
     updatedAt: 0,
     queue: [], // [{ id, videoId, titulo, addedBy }]
     queueIndex: -1,
-    allowAllControl: false
+    allowAllControl: true
   };
+  // No grupo, o dono guarda o que está tocando em cada canal de voz, mesmo fora dele
+  const estadosPorCanal = new Map(); // canalId -> snapshot + recebidoEm
 
   let activeStageTab = 'screen'; // 'screen' | 'youtube' (usado quando ambos estão ativos)
   let ytPlayer = null;
@@ -89,7 +91,7 @@ window.RPG.watchYt = (function () {
   }
 
   function ehDonoOuMestre() {
-    if (RPG.state.appMode === 'discord') {
+    if (RPG.emGrupo()) {
       const grp = RPG.groups && RPG.groups.getGrupoAtivo ? RPG.groups.getGrupoAtivo() : null;
       return grp ? !!grp.isOwner : !!RPG.state.souMestre;
     }
@@ -98,8 +100,20 @@ window.RPG.watchYt = (function () {
 
   function podeControlar() {
     if (ehDonoOuMestre()) return true;
-    if (RPG.state.appMode === 'discord' && wtState.allowAllControl) return true;
+    if (RPG.emGrupo() && wtState.allowAllControl) return true;
     return false;
+  }
+
+  // Quando o vídeo acaba, só uma pessoa avança a fila (senão ela pularia vários vídeos de uma vez)
+  function souResponsavelPelaFila() {
+    if (!podeControlar()) return false;
+    if (!RPG.emGrupo()) return true;
+    const canal = canalAtual();
+    const ids = Object.entries(RPG.state.participantes || {})
+      .filter(([, i]) => i && i.naVoz && i.voiceChannelId === canal)
+      .map(([id]) => id)
+      .sort();
+    return !ids.length || ids[0] === RPG.state.peerId;
   }
 
   function estimarTempoAtual() {
@@ -117,11 +131,11 @@ window.RPG.watchYt = (function () {
   }
 
   function canalAtual() {
-    return RPG.state.appMode === 'discord' ? (RPG.state.voiceChannelId || '') : '';
+    return RPG.emGrupo() ? (RPG.state.voiceChannelId || '') : '';
   }
 
   function pacotePertenceAoMeuCanal(pkt) {
-    if (RPG.state.appMode !== 'discord') return true;
+    if (!RPG.emGrupo()) return true;
     const meuCanal = canalAtual();
     const pktCanal = String((pkt && pkt.voiceChannelId) || '');
     if (!meuCanal) return false;
@@ -190,7 +204,7 @@ window.RPG.watchYt = (function () {
         onStateChange: (ev) => {
           if (!window.YT || !window.YT.PlayerState) return;
           if (ev.data === window.YT.PlayerState.ENDED) {
-            if (podeControlar() && wtState.queueIndex < wtState.queue.length - 1) {
+            if (souResponsavelPelaFila() && wtState.queueIndex < wtState.queue.length - 1) {
               proximoDaFila();
             } else {
               wtState.isPlaying = false;
@@ -256,7 +270,7 @@ window.RPG.watchYt = (function () {
     mostrarAvisoErroEmbed(vid, msg);
 
     if (autoSkipTimer) { clearTimeout(autoSkipTimer); autoSkipTimer = null; }
-    if (podeControlar() && wtState.queueIndex >= 0 && wtState.queueIndex < wtState.queue.length - 1) {
+    if (souResponsavelPelaFila() && wtState.queueIndex >= 0 && wtState.queueIndex < wtState.queue.length - 1) {
       autoSkipTimer = setTimeout(() => {
         autoSkipTimer = null;
         if (wtState.open && wtState.videoId === ultimoErroVideoId) {
@@ -322,6 +336,7 @@ window.RPG.watchYt = (function () {
       voiceChannelId: wtState.voiceChannelId || canalAtual(),
       updatedAt: Date.now()
     }, payload);
+    if (tipo !== 'YT_SYNC_REQUEST') registrarEstadoCanal(pacote);
     RPG.net.enviarParaTodos(pacote);
   }
 
@@ -340,6 +355,48 @@ window.RPG.watchYt = (function () {
     };
   }
 
+  function registrarEstadoCanal(pacote) {
+    if (!RPG.emGrupo() || !RPG.state.souMestre) return;
+    const canal = String(pacote.voiceChannelId || '');
+    if (!canal) return;
+    if (pacote.tipo === 'YT_CLOSE') { estadosPorCanal.delete(canal); return; }
+    const st = Object.assign({ allowAllControl: true, queue: [], queueIndex: -1 }, estadosPorCanal.get(canal));
+    ['open', 'videoId', 'titulo', 'isPlaying', 'currentTime', 'queue', 'queueIndex', 'allowAllControl'].forEach((k) => {
+      if (pacote[k] !== undefined) st[k] = pacote[k];
+    });
+    if (pacote.tipo === 'YT_PLAY') st.isPlaying = true;
+    if (pacote.tipo === 'YT_PAUSE') st.isPlaying = false;
+    if (pacote.currentTime !== undefined || !st.recebidoEm) st.recebidoEm = Date.now();
+    st.voiceChannelId = canal;
+    estadosPorCanal.set(canal, st);
+  }
+
+  function membrosPodemControlar(canal) {
+    const st = estadosPorCanal.get(String(canal || ''));
+    return st ? st.allowAllControl !== false : true;
+  }
+
+  // O que mandar para quem acabou de entrar em um canal (ou na mesa avulsa, com canal vazio)
+  function obterSnapshotDoCanal(canal) {
+    if (wtState.open && wtState.videoId && (wtState.voiceChannelId || '') === canal) return obterSnapshot();
+    const st = estadosPorCanal.get(canal);
+    if (!st || !st.videoId) return null;
+    const { recebidoEm, ...snap } = st;
+    snap.open = true;
+    snap.currentTime = (Number(st.currentTime) || 0) + (st.isPlaying ? (Date.now() - recebidoEm) / 1000 : 0);
+    return snap;
+  }
+
+  // Ao trocar de sala ou de grupo nada do vídeo anterior pode sobrar
+  function reiniciar() {
+    estadosPorCanal.clear();
+    wtState.queue = [];
+    wtState.queueIndex = -1;
+    wtState.voiceChannelId = '';
+    wtState.allowAllControl = true;
+    fecharPalcoLocal();
+  }
+
   function enviarEstadoParaPeer(peerId) {
     if (!wtState.open || !RPG.net || !RPG.net.enviarParaPeer) return;
     RPG.net.enviarParaPeer(peerId, Object.assign({ tipo: 'YT_LOAD' }, obterSnapshot()));
@@ -348,6 +405,9 @@ window.RPG.watchYt = (function () {
   function receberPacoteP2P(pacote) {
     if (!pacote || !pacote.tipo) return;
     if (!pacotePertenceAoMeuCanal(pacote)) return;
+    // Os relógios dos computadores não batem: o tempo conta a partir da chegada do pacote
+    pacote = Object.assign({}, pacote, { updatedAt: Date.now() });
+    if (pacote.videoId && !/^[A-Za-z0-9_-]{11}$/.test(pacote.videoId)) return;
 
     switch (pacote.tipo) {
       case 'YT_LOAD': {
@@ -362,9 +422,10 @@ window.RPG.watchYt = (function () {
         if (Number.isFinite(Number(pacote.queueIndex))) wtState.queueIndex = Number(pacote.queueIndex);
         if (typeof pacote.allowAllControl === 'boolean') wtState.allowAllControl = pacote.allowAllControl;
 
-        activeStageTab = 'youtube';
+        // Não tira da frente a transmissão que a pessoa já está assistindo
+        if (!(RPG.screenshare && RPG.screenshare.getActiveViewer())) activeStageTab = 'youtube';
         if (wtState.open && wtState.videoId) {
-          aplicarVideoNoPlayer(wtState.videoId, estimarTempoAtual(), wtState.isPlaying);
+          aplicarVideoNoPlayer(wtState.videoId, wtState.currentTime, wtState.isPlaying);
         }
         renderTudo();
         break;
@@ -377,7 +438,7 @@ window.RPG.watchYt = (function () {
           wtState.currentTime = Math.max(0, Number(pacote.currentTime));
         }
         wtState.updatedAt = Number(pacote.updatedAt) || Date.now();
-        aplicarVideoNoPlayer(wtState.videoId, estimarTempoAtual(), true);
+        aplicarVideoNoPlayer(wtState.videoId, wtState.currentTime, true);
         atualizarControlesUI();
         break;
       }
@@ -423,11 +484,10 @@ window.RPG.watchYt = (function () {
 
   // ===== AÇÕES DO USUÁRIO =====
   async function abrirPalco() {
-    // No Modo Discord, garante participação em um canal de voz se ainda não estiver em nenhum
-    if (RPG.state.appMode === 'discord' && !RPG.state.voiceChannelId && RPG.groups) {
-      const grp = RPG.groups.getGrupoAtivo();
-      const primVoz = grp && grp.channels.find((c) => c.type === 'voice');
-      if (primVoz) await RPG.groups.entrarCanalVoz(primVoz.id);
+    // No grupo, o vídeo é do canal de voz: entra em um se ainda não estiver em nenhum
+    if (RPG.emGrupo() && !RPG.state.voiceChannelId && RPG.groups) {
+      await RPG.groups.entrarCanalVoz('');
+      if (!RPG.state.voiceChannelId) return;
     }
 
     wtState.open = true;
@@ -458,8 +518,8 @@ window.RPG.watchYt = (function () {
   }
 
   function fecharPalco(propagar = true) {
-    if (propagar && !podeControlar()) {
-      // Espectador fecha apenas localmente se não tiver permissão
+    if (propagar && !ehDonoOuMestre()) {
+      // Só o dono fecha para todos; os demais fecham apenas na própria tela
       fecharPalcoLocal();
       return;
     }
@@ -644,11 +704,15 @@ window.RPG.watchYt = (function () {
   }
 
   function aoTrocarCanalVoz(novoCanalId) {
-    if (RPG.state.appMode !== 'discord') return;
+    if (!RPG.emGrupo()) return;
     if (wtState.open && wtState.voiceChannelId && wtState.voiceChannelId !== novoCanalId) {
       fecharPalcoLocal();
     }
-    if (novoCanalId && RPG.net && RPG.net.enviarParaTodos) {
+    if (!novoCanalId) return;
+    if (RPG.state.souMestre) {
+      const snap = obterSnapshotDoCanal(novoCanalId);
+      if (snap) setTimeout(() => receberPacoteP2P(Object.assign({ tipo: 'YT_LOAD' }, snap)), 0);
+    } else if (RPG.net && RPG.net.enviarParaTodos) {
       RPG.net.enviarParaTodos({ tipo: 'YT_SYNC_REQUEST', voiceChannelId: novoCanalId });
     }
   }
@@ -784,7 +848,7 @@ window.RPG.watchYt = (function () {
     if (btnNext) btnNext.disabled = !ctrl || wtState.queueIndex >= wtState.queue.length - 1;
     if (seek) seek.disabled = !ctrl || !wtState.videoId;
 
-    if (chkAllWrap) chkAllWrap.classList.toggle('hidden', !(dono && RPG.state.appMode === 'discord'));
+    if (chkAllWrap) chkAllWrap.classList.toggle('hidden', !(dono && RPG.emGrupo()));
     if (chkAll) chkAll.checked = !!wtState.allowAllControl;
 
     if (titleEl) {
@@ -794,7 +858,7 @@ window.RPG.watchYt = (function () {
     }
     if (permHint) {
       permHint.classList.toggle('hidden', ctrl);
-      permHint.textContent = RPG.state.appMode === 'discord'
+      permHint.textContent = RPG.emGrupo()
         ? '🔒 Somente o dono do grupo controla o vídeo (volume individual liberado).'
         : '🔒 Somente o Mestre controla o vídeo (volume individual liberado).';
     }
@@ -922,6 +986,10 @@ window.RPG.watchYt = (function () {
     receberPacoteP2P,
     obterSnapshot,
     enviarEstadoParaPeer,
+    registrarEstadoCanal,
+    membrosPodemControlar,
+    obterSnapshotDoCanal,
+    reiniciar,
     aoTrocarCanalVoz,
     aoMudarModoApp,
     selecionarAbaPalco,

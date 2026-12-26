@@ -14,6 +14,7 @@ window.RPG.sheet = (function () {
   let randIncluirHb = false;
   let randAvisarChat = true;
   let ultimoFeedbackFicha = '';
+  let armaCritica = null; // arma cujo último ataque foi crítico (dobra os dados do próximo dano)
 
   const NOMES_FANTASIA = [
     'Aldric', 'Aelindra', 'Balthazar', 'Brynja', 'Caelum', 'Cassian', 'Darian', 'Elowen',
@@ -254,7 +255,6 @@ window.RPG.sheet = (function () {
       qtdTruques = nivel >= 10 ? 4 : nivel >= 4 ? 3 : 2;
       qtdMagias = Math.min(12, nivel + 1);
     } else if (['paladino', 'ranger'].includes(cls.id)) {
-      if (nivel < 2) return [];
       circuloMax = Math.min(5, Math.ceil(nivel / 4));
       qtdTruques = 0;
       qtdMagias = Math.min(10, Math.ceil(nivel / 2) + 1);
@@ -424,6 +424,147 @@ window.RPG.sheet = (function () {
     return novaFicha;
   }
 
+  // ===== PERÍCIAS, ESPAÇOS DE MAGIA E DESCANSOS =====
+  function bonusPericia(s, pericia, attr) {
+    const bp = RPG.profBonus(s.nivel);
+    const mult = !s.pericias[pericia] ? 0 : (s.especializacoes && s.especializacoes[pericia]) ? 2 : 1;
+    return RPG.mod(s.atributos[attr]) + bp * mult;
+  }
+
+  // Lista { chave, circulo, total, usados, pacto } a partir da classe e do nível atuais
+  function listarEspacos(s) {
+    if (!RPG.levelup || !RPG.levelup.calcularSpellSlots) return [];
+    const info = RPG.levelup.calcularSpellSlots(s.classeId, s.nivel);
+    if (info.tipo === 'none') return [];
+    const usados = s.slotsUsados || {};
+    const montar = (chave, circulo, total, pacto) => ({
+      chave, circulo, total, pacto, usados: Math.max(0, Math.min(total, Number(usados[chave]) || 0))
+    });
+    const lista = Object.keys(info.slots)
+      .filter((k) => /^\d$/.test(k))
+      .map((k) => montar(k, Number(k), info.slots[k], false));
+    if (info.tipo === 'pacto') lista.unshift(montar('pacto', info.slots.circuloPacto, info.slots.pacto, true));
+    return lista.sort((a, b) => a.circulo - b.circulo);
+  }
+
+  // Gasta o menor espaço livre que sirva para a magia. Truques e classes sem espaços não gastam nada.
+  function gastarEspaco(nivelMagia) {
+    const s = RPG.state.sheet;
+    const nv = Number(nivelMagia) || 0;
+    const espacos = listarEspacos(s);
+    if (nv < 1 || !espacos.length) return { ok: true, circulo: 0, chave: '' };
+    const livre = espacos.find((e) => e.circulo >= nv && e.usados < e.total);
+    if (!livre) return { ok: false, circulo: 0, chave: '' };
+    s.slotsUsados = Object.assign({}, s.slotsUsados, { [livre.chave]: livre.usados + 1 });
+    RPG.saveLocal();
+    render();
+    return { ok: true, circulo: livre.circulo, chave: livre.chave };
+  }
+
+  function devolverEspaco(chave) {
+    const s = RPG.state.sheet;
+    const usados = Number(s.slotsUsados && s.slotsUsados[chave]) || 0;
+    if (!usados) return;
+    s.slotsUsados = Object.assign({}, s.slotsUsados, { [chave]: usados - 1 });
+    RPG.saveLocal();
+    render();
+  }
+
+  function facesDoDadoDeVida(s) {
+    const m = String(s.dadoVida || '').match(/d(\d+)/i);
+    return m ? parseInt(m[1], 10) : 8;
+  }
+
+  function anunciar(texto) {
+    const pacote = { tipo: 'chat', autor: RPG.state.sheet.nome || RPG.getNome(), texto };
+    RPG.mostrarNoChat(pacote);
+    if (RPG.net) RPG.net.enviarParaTodos(pacote);
+  }
+
+  // Gasta um dado de vida: 1dX + CON, recuperando pelo menos 1 PV
+  async function gastarDadoDeVida() {
+    const s = RPG.state.sheet;
+    const total = Math.max(1, Number(s.nivel) || 1);
+    if ((Number(s.dadosVidaUsados) || 0) >= total) {
+      RPG.logSistema('Você já gastou todos os dados de vida. Eles voltam no descanso longo.');
+      return null;
+    }
+    if (Number(s.pvAtual) >= Number(s.pvMax)) {
+      RPG.logSistema('Seus PV já estão no máximo.');
+      return null;
+    }
+    s.dadosVidaUsados = (Number(s.dadosVidaUsados) || 0) + 1;
+    const res = await RPG.enviarRolagem('Dado de Vida', `1d${facesDoDadoDeVida(s)}${RPG.fmtMod(RPG.mod(s.atributos.CON))}`);
+    if (RPG.state.sheet !== s) return null; // trocaram de ficha durante a rolagem
+    if (!res) {
+      s.dadosVidaUsados -= 1;
+      return null;
+    }
+    RPG.combat.alterarPVFicha(Math.max(1, res.total));
+    render();
+    return res;
+  }
+
+  function descansoCurto() {
+    const s = RPG.state.sheet;
+    if (s.slotsUsados && s.slotsUsados.pacto) s.slotsUsados = Object.assign({}, s.slotsUsados, { pacto: 0 });
+    RPG.saveLocal();
+    anunciar('⛺ fez um descanso curto. Gaste dados de vida na ficha para recuperar PV.');
+    render();
+  }
+
+  // Regras de 2024: recupera todos os PV, todos os dados de vida e todos os espaços de magia
+  function descansoLongo() {
+    const s = RPG.state.sheet;
+    s.pvAtual = Number(s.pvMax) || 1;
+    s.pvTemp = 0;
+    s.dadosVidaUsados = 0;
+    s.slotsUsados = {};
+    RPG.combat.limparTestesDeMorte(s);
+    RPG.saveLocal();
+    RPG.combat.sincronizarFichaParaToken();
+    anunciar('🌙 fez um descanso longo: PV, dados de vida e espaços de magia recuperados.');
+    render();
+  }
+
+  // 10+ é sucesso; 1 natural vale duas falhas; 20 natural levanta com 1 PV
+  function registrarTesteDeMorte(d20) {
+    const s = RPG.state.sheet;
+    if (d20 === 20) {
+      RPG.combat.limparTestesDeMorte(s);
+      s.pvAtual = 1;
+      RPG.saveLocal();
+      RPG.combat.sincronizarFichaParaToken();
+      anunciar('✨ tirou 20 natural no teste de morte e voltou com 1 PV!');
+      return 'levantou';
+    }
+    const lista = d20 >= 10 ? s.morteSucessos : s.morteFalhas;
+    let marcar = d20 === 1 ? 2 : 1;
+    for (let i = 0; i < 3 && marcar > 0; i++) {
+      if (!lista[i]) { lista[i] = true; marcar--; }
+    }
+    RPG.saveLocal();
+    if (s.morteFalhas.every(Boolean)) { anunciar('💀 falhou em três testes de morte.'); return 'morto'; }
+    if (s.morteSucessos.every(Boolean)) { anunciar('🩹 estabilizou com três sucessos nos testes de morte.'); return 'estavel'; }
+    return d20 >= 10 ? 'sucesso' : 'falha';
+  }
+
+  async function testarMorte() {
+    const s = RPG.state.sheet;
+    if (Number(s.pvAtual) > 0) {
+      RPG.logSistema('O teste de morte só é feito com 0 PV.');
+      return;
+    }
+    if (s.morteFalhas.every(Boolean) || s.morteSucessos.every(Boolean)) {
+      RPG.logSistema('Os testes de morte já terminaram. Eles são limpos ao receber cura ou em um descanso longo.');
+      return;
+    }
+    const res = await RPG.enviarRolagem('Teste de Morte', '1d20');
+    if (!res || RPG.state.sheet !== s) return;
+    registrarTesteDeMorte(res.total);
+    render();
+  }
+
   function render() {
     const root = document.getElementById('sheet-root');
     if (!root) return;
@@ -431,23 +572,19 @@ window.RPG.sheet = (function () {
     const esc = RPG.esc;
     const bp = RPG.profBonus(s.nivel);
     const modDes = RPG.mod(s.atributos.DES);
-    const modSab = RPG.mod(s.atributos.SAB);
-    const percPassiva = 10 + modSab + (s.pericias['Percepção'] ? bp : 0);
+    const percPassiva = 10 + bonusPericia(s, 'Percepção', 'SAB');
     const caTotal = Number(s.ca || 10) + (s.escudo ? 2 : 0);
 
     const optRacas = RPG.DATA.RACES.map((r) => `<option value="${r.id}" ${s.especieId === r.id ? 'selected' : ''}>${esc(r.nome)}</option>`).join('');
     const optClasses = RPG.DATA.CLASSES.map((c) => `<option value="${c.id}" ${s.classeId === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('');
-    const inicialChar = (s.nome || '?').trim()[0].toUpperCase();
+    const inicialChar = RPG.inicial(s.nome);
     const magias = Array.isArray(s.magiasConhecidas) ? s.magiasConhecidas : [];
     const podeEvoluir = Boolean(s.pendingLevelUp && Number(s.nivel || 1) < 20);
     const souMestre = !RPG.permissions || RPG.permissions.isGM();
     const nivelAlvo = podeEvoluir ? s.pendingLevelUp.targetLevel : Math.min(20, Number(s.nivel || 1) + 1);
-    const slotsInfo = RPG.levelup && RPG.levelup.calcularSpellSlots
-      ? RPG.levelup.calcularSpellSlots(s.classeId, s.nivel)
-      : { tipo: 'none', slots: {} };
-    const slotsTxt = RPG.levelup && RPG.levelup.formatarSlotsTexto && slotsInfo.tipo !== 'none'
-      ? RPG.levelup.formatarSlotsTexto(slotsInfo)
-      : '';
+    const espacos = listarEspacos(s);
+    const dvTotal = Math.max(1, Number(s.nivel) || 1);
+    const dvLivres = Math.max(0, dvTotal - (Number(s.dadosVidaUsados) || 0));
 
     root.innerHTML = `
       <!-- Cabeçalho Ficha D&D 2024 + Gerador Aleatório -->
@@ -543,7 +680,16 @@ window.RPG.sheet = (function () {
           </div>
           <div class="row between">
             <label>Dado de Vida <input id="sh-dv" style="width:80px" value="${esc(s.dadoVida)}"></label>
-            <button id="sh-roll-dv" class="btn-green">🎲 Rolar DV</button>
+            <button id="sh-roll-dv" class="btn-green" title="Gasta 1 dado de vida e recupera PV" ${dvLivres ? '' : 'disabled'}>🎲 Gastar DV (${dvLivres}/${dvTotal})</button>
+          </div>
+          <div class="row">
+            <input id="sh-pv-delta" type="number" min="0" style="width:68px" placeholder="Valor" aria-label="Valor de dano ou cura">
+            <button id="sh-pv-dano" class="btn-red btn-xs">💥 Dano</button>
+            <button id="sh-pv-cura" class="btn-green btn-xs">💚 Cura</button>
+          </div>
+          <div class="row">
+            <button id="sh-desc-curto" class="btn-sec btn-xs">⛺ Descanso curto</button>
+            <button id="sh-desc-longo" class="btn-sec btn-xs">🌙 Descanso longo</button>
           </div>
         </div>
 
@@ -581,11 +727,13 @@ window.RPG.sheet = (function () {
               </div>
               ${SKILLS[attr].map((sk) => {
                 const prof = !!s.pericias[sk];
-                const b = m + (prof ? bp : 0);
+                const exp = prof && !!(s.especializacoes && s.especializacoes[sk]);
+                const b = bonusPericia(s, sk, attr);
                 return `
                   <div class="skill-row">
                     <input type="checkbox" data-sk="${sk}" ${prof ? 'checked' : ''}>
                     <span class="skill-name" data-roll-sk="${sk}" data-sk-attr="${attr}">${sk}</span>
+                    ${prof ? `<button type="button" class="skill-exp${exp ? ' ativo' : ''}" data-exp="${sk}" aria-pressed="${exp}" title="Especialização: dobra o bônus de proficiência">★</button>` : ''}
                     <span class="skill-bonus">${RPG.fmtMod(b)}</span>
                   </div>`;
               }).join('')}
@@ -613,12 +761,17 @@ window.RPG.sheet = (function () {
       </div>
 
       <!-- Magias & Truques Preparados (quando conjurador) -->
-      ${(magias.length || slotsTxt) ? `
+      ${(magias.length || espacos.length) ? `
         <div class="card">
           <div class="row between">
             <strong>✨ Magias &amp; Truques Preparados (${magias.length})</strong>
-            ${slotsTxt ? `<span class="pill" style="background:var(--primary);">Espaços (Nv.${s.nivel}): ${esc(slotsTxt)}</span>` : '<span class="meta-line">Clique em 💬 para enviar ao chat (ou fila do Modo Batalha)</span>'}
+            <span class="meta-line">${espacos.length ? 'Conjurar gasta um espaço. Clique nas bolinhas para corrigir.' : 'Clique em 💬 para enviar ao chat (ou fila do Modo Batalha)'}</span>
           </div>
+          ${espacos.length ? `<div class="slot-lista">${espacos.map((e) => `
+            <div class="slot-grupo">
+              <span class="meta-line">${e.pacto ? `Pacto (${e.circulo}º)` : `${e.circulo}º círculo`}</span>
+              ${Array.from({ length: e.total }, (_, i) => `<button type="button" class="slot-pip${i < e.total - e.usados ? ' livre' : ''}" data-slot="${e.chave}" data-slot-i="${i}" title="${i < e.total - e.usados ? 'Disponível' : 'Gasto'}" aria-label="${e.circulo}º círculo: ${i < e.total - e.usados ? 'disponível' : 'gasto'}"></button>`).join('')}
+            </div>`).join('')}</div>` : ''}
           <div class="grid-3">
             ${magias.map((m, idx) => `
               <div class="sheet-spell-item">
@@ -687,14 +840,54 @@ window.RPG.sheet = (function () {
           return;
         }
         s.nivel = Math.max(1, Math.min(20, Number(elNivel.value) || 1));
+        s.dadoVida = `${s.nivel}d${facesDoDadoDeVida(s)}`;
+        s.dadosVidaUsados = Math.min(Number(s.dadosVidaUsados) || 0, s.nivel);
         RPG.saveLocal();
         render();
       });
     }
     bind('sh-exp', 'exp', true);
-    bind('sh-especie', 'especieId'); bind('sh-classe', 'classeId');
+    bind('sh-especie', 'especieId'); bind('sh-classe', 'classeId', false, true);
     bind('sh-ca', 'ca', true, true); bind('sh-vel', 'velocidade'); bind('sh-tam', 'tamanho');
-    bind('sh-pv', 'pvAtual', true); bind('sh-pvmax', 'pvMax', true); bind('sh-pvtemp', 'pvTemp', true);
+    // PV e CA da ficha valem também para o token no mapa
+    [['sh-pv', 'pvAtual', 0], ['sh-pvmax', 'pvMax', 1], ['sh-pvtemp', 'pvTemp', 0]].forEach(([id, chave, min]) => {
+      const el = document.getElementById(id);
+      el.addEventListener('change', () => {
+        const estavaCaido = Number(s.pvAtual) <= 0;
+        s[chave] = Math.max(min, Math.trunc(Number(el.value) || 0));
+        s.pvAtual = Math.min(s.pvAtual, s.pvMax);
+        if (estavaCaido && s.pvAtual > 0) RPG.combat.limparTestesDeMorte(s);
+        RPG.saveLocal();
+        RPG.combat.sincronizarFichaParaToken();
+        render();
+      });
+    });
+    document.getElementById('sh-ca').addEventListener('change', () => RPG.combat.sincronizarFichaParaToken());
+    const aplicarDelta = (sinal) => {
+      const v = Math.abs(Math.trunc(Number(document.getElementById('sh-pv-delta').value) || 0));
+      if (v && RPG.combat.alterarPVFicha(sinal * v)) render();
+    };
+    document.getElementById('sh-pv-dano').onclick = () => aplicarDelta(-1);
+    document.getElementById('sh-pv-cura').onclick = () => aplicarDelta(1);
+    document.getElementById('sh-desc-curto').onclick = descansoCurto;
+    document.getElementById('sh-desc-longo').onclick = descansoLongo;
+    document.querySelectorAll('[data-slot]').forEach((btn) => {
+      btn.onclick = () => {
+        const e = listarEspacos(s).find((x) => x.chave === btn.dataset.slot);
+        if (!e) return;
+        const livre = Number(btn.dataset.slotI) < e.total - e.usados;
+        s.slotsUsados = Object.assign({}, s.slotsUsados, { [e.chave]: e.usados + (livre ? 1 : -1) });
+        RPG.saveLocal();
+        render();
+      };
+    });
+    document.querySelectorAll('[data-exp]').forEach((btn) => {
+      btn.onclick = () => {
+        s.especializacoes = Object.assign({}, s.especializacoes, { [btn.dataset.exp]: !(s.especializacoes || {})[btn.dataset.exp] });
+        RPG.saveLocal();
+        render();
+      };
+    });
     bind('sh-dv', 'dadoVida'); bind('sh-carac', 'caracteristicas'); bind('sh-equip', 'equipamentos'); bind('sh-pers', 'personalidade');
 
     // Fallback silencioso do retrato DiceBear se estiver offline
@@ -702,7 +895,7 @@ window.RPG.sheet = (function () {
     if (avatarImg) {
       avatarImg.onerror = () => {
         const box = document.getElementById('sh-avatar-box');
-        if (box) box.innerHTML = `<span>${RPG.esc((s.nome || '?').trim()[0].toUpperCase())}</span>`;
+        if (box) box.innerHTML = `<span>${RPG.esc(RPG.inicial(s.nome))}</span>`;
       };
     }
 
@@ -738,9 +931,15 @@ window.RPG.sheet = (function () {
       btn.onclick = () => {
         const m = (s.magiasConhecidas || [])[Number(btn.dataset.shCast)];
         if (!m) return;
-        const resumo = `${m.nome} (${m.nivel === 0 ? 'Truque' : m.nivel + 'º Círculo'}${m.alcance ? ', ' + m.alcance : ''}) — ${m.desc || ''}`;
+        const gasto = gastarEspaco(m.nivel);
+        if (!gasto.ok) {
+          RPG.logSistema(`✨ Sem espaços de magia de ${m.nivel}º círculo ou maior para ${m.nome}. Faça um descanso ou corrija as bolinhas na ficha.`);
+          return;
+        }
+        const usouMaior = gasto.circulo > m.nivel ? ` usando espaço de ${gasto.circulo}º` : '';
+        const resumo = `${m.nome} (${m.nivel === 0 ? 'Truque' : m.nivel + 'º Círculo'}${usouMaior}${m.alcance ? ', ' + m.alcance : ''}) — ${m.desc || ''}`;
         if (RPG.permissions && !RPG.permissions.isGM() && RPG.state.battleMode) {
-          RPG.permissions.solicitarAcao({ tokenName: s.nome || RPG.getNome(), actionType: 'Magia', description: resumo.slice(0, 320) });
+          RPG.permissions.solicitarAcao({ tokenName: s.nome || RPG.getNome(), actionType: 'Magia', description: resumo.slice(0, 320), espacoGasto: gasto.chave });
           return;
         }
         const pacote = { tipo: 'magia', autor: s.nome || RPG.getNome(), texto: `conjurou ${resumo}` };
@@ -756,15 +955,20 @@ window.RPG.sheet = (function () {
       };
     });
 
-    document.getElementById('sh-escudo').onchange = (e) => { s.escudo = e.target.checked; RPG.saveLocal(); render(); };
+    document.getElementById('sh-escudo').onchange = (e) => { s.escudo = e.target.checked; RPG.saveLocal(); RPG.combat.sincronizarFichaParaToken(); render(); };
 
     document.getElementById('sh-apply-preset').onclick = () => {
       const race = RPG.DATA.RACES.find((r) => r.id === s.especieId);
       const cls = RPG.DATA.CLASSES.find((c) => c.id === s.classeId);
       if (race) { s.velocidade = race.deslocamento; s.tamanho = race.tamanho; }
       if (cls) {
-        s.dadoVida = cls.dadoVida;
-        s.pvMax = cls.pvNivel1 + RPG.mod(s.atributos.CON);
+        const nivel = Math.max(1, Number(s.nivel) || 1);
+        const faces = parseInt(String(cls.dadoVida).match(/d(\d+)/i)[1], 10);
+        const modCon = RPG.mod(s.atributos.CON);
+        s.dadoVida = `${nivel}d${faces}`;
+        s.dadosVidaUsados = 0;
+        s.slotsUsados = {};
+        s.pvMax = Math.max(1, cls.pvNivel1 + modCon) + (nivel - 1) * Math.max(1, Math.floor(faces / 2) + 1 + modCon);
         s.pvAtual = s.pvMax;
         Object.keys(s.salvaguardas).forEach((k) => (s.salvaguardas[k] = cls.resistencias.includes(k)));
         const feats = cls.caracteristicas.filter((f) => f.nivel <= s.nivel).map((f) => `[Nv.${f.nivel}] ${f.nome}: ${f.desc}`);
@@ -773,6 +977,7 @@ window.RPG.sheet = (function () {
         if (cls.equipamentoInicial) s.equipamentos = cls.equipamentoInicial;
       }
       RPG.saveLocal();
+      RPG.combat.sincronizarFichaParaToken();
       render();
       RPG.logSistema('Traços de Raça e Classe aplicados na Ficha 2024!');
     };
@@ -837,7 +1042,7 @@ window.RPG.sheet = (function () {
     document.querySelectorAll('[data-roll-sk]').forEach((el) => {
       el.onclick = () => {
         const sk = el.dataset.rollSk, a = el.dataset.skAttr;
-        const b = RPG.mod(s.atributos[a]) + (s.pericias[sk] ? bp : 0);
+        const b = bonusPericia(s, sk, a);
         RPG.enviarRolagem(`Perícia ${sk}`, `1d20${RPG.fmtMod(b)}`);
       };
     });
@@ -848,13 +1053,13 @@ window.RPG.sheet = (function () {
       if (!res) return;
       const nomeChar = s.nome || RPG.getNome();
       if (!RPG.permissions || RPG.permissions.isGM()) {
-        if (RPG.compendium) RPG.compendium.adicionarIniciativa(nomeChar, res.total);
+        if (RPG.compendium) RPG.compendium.adicionarIniciativa(nomeChar, res.total, { desempate: m, substituir: true });
       } else if (RPG.net) {
-        RPG.net.enviarParaMestre({ tipo: 'INITIATIVE_ROLL', nome: nomeChar, valor: res.total });
+        RPG.net.enviarParaMestre({ tipo: 'INITIATIVE_ROLL', nome: nomeChar, valor: res.total, desempate: m });
       }
     };
-    document.getElementById('sh-roll-dv').onclick = () => RPG.enviarRolagem('Dado de Vida', `${s.dadoVida}${RPG.fmtMod(RPG.mod(s.atributos.CON))}`);
-    document.getElementById('sh-roll-death').onclick = () => RPG.enviarRolagem('Teste de Morte', '1d20');
+    document.getElementById('sh-roll-dv').onclick = gastarDadoDeVida;
+    document.getElementById('sh-roll-death').onclick = testarMorte;
 
     document.querySelectorAll('[data-ms]').forEach((el) => el.onchange = () => { s.morteSucessos[el.dataset.ms] = el.checked; RPG.saveLocal(); });
     document.querySelectorAll('[data-mf]').forEach((el) => el.onchange = () => { s.morteFalhas[el.dataset.mf] = el.checked; RPG.saveLocal(); });
@@ -869,20 +1074,24 @@ window.RPG.sheet = (function () {
     document.querySelectorAll('[data-arma-dano]').forEach((el) => el.onchange = () => { s.armas[el.dataset.armaDano].dano = el.value; RPG.saveLocal(); });
     document.querySelectorAll('[data-arma-tipo]').forEach((el) => el.onchange = () => { s.armas[el.dataset.armaTipo].tipo = el.value; RPG.saveLocal(); });
     document.querySelectorAll('[data-del-arma]').forEach((el) => el.onclick = () => { s.armas.splice(el.dataset.delArma, 1); RPG.saveLocal(); render(); });
-    document.querySelectorAll('[data-atq]').forEach((el) => el.onclick = () => {
+    document.querySelectorAll('[data-atq]').forEach((el) => el.onclick = async () => {
       const a = s.armas[el.dataset.atq];
-      const b = a.bonus.startsWith('+') || a.bonus.startsWith('-') ? a.bonus : `+${a.bonus || 0}`;
+      const b = RPG.combat.normalizarBonus(a.bonus);
       if (RPG.permissions && !RPG.permissions.isGM() && RPG.state.battleMode) {
         RPG.permissions.solicitarAcao({
           tokenName: s.nome || RPG.getNome(),
           actionType: 'Ataque',
           description: `Ataque com ${a.nome}`,
           rollFormula: `1d20${b}`,
+          damageFormula: RPG.extrairFormula(a.dano),
+          damageType: a.tipo,
           rollLabel: `Ataque: ${a.nome}`
         });
         return;
       }
-      RPG.enviarRolagem(`Ataque: ${a.nome}`, `1d20${b}`);
+      const res = await RPG.enviarRolagem(`Ataque: ${a.nome}`, `1d20${b}`);
+      armaCritica = res && res.critTipo === 'crit' ? a : null;
+      if (armaCritica) RPG.logSistema(`🎯 Crítico com ${a.nome}! O próximo clique em Dano rola os dados em dobro.`);
     });
     document.querySelectorAll('[data-dmg]').forEach((el) => el.onclick = () => {
       const a = s.armas[el.dataset.dmg];
@@ -896,9 +1105,24 @@ window.RPG.sheet = (function () {
         });
         return;
       }
-      RPG.enviarRolagem(`Dano (${a.tipo}): ${a.nome}`, a.dano);
+      const critico = armaCritica === a;
+      armaCritica = null;
+      RPG.enviarRolagem(`Dano${critico ? ' CRÍTICO' : ''} (${a.tipo}): ${a.nome}`, critico ? RPG.formulaCritica(a.dano) : a.dano);
     });
   }
 
-  return { render, gerarFichaAleatoria, rolar4d6kh3 };
+  return {
+    render,
+    gerarFichaAleatoria,
+    rolar4d6kh3,
+    bonusPericia,
+    listarEspacos,
+    gastarEspaco,
+    devolverEspaco,
+    gastarDadoDeVida,
+    descansoCurto,
+    descansoLongo,
+    registrarTesteDeMorte,
+    aoReceberMesa: () => RPG.combat.sincronizarTokenParaFicha()
+  };
 })();

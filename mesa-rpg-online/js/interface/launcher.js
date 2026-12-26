@@ -2,6 +2,7 @@ window.RPG = window.RPG || {};
 
 window.RPG.launcher = (function () {
   let aberto = true;
+  let jaEntrou = false;
 
   function renderPerfilCard() {
     if (!RPG.profile) return;
@@ -57,6 +58,18 @@ window.RPG.launcher = (function () {
       btnDel.textContent = '🗑️';
       btnDel.onclick = async (e) => {
         e.stopPropagation();
+        // Pede um segundo clique: excluir um grupo próprio apaga o código, os canais e as mensagens dele
+        if (!btnDel.dataset.confirmar) {
+          btnDel.dataset.confirmar = '1';
+          btnDel.className = 'btn-red btn-xs';
+          btnDel.textContent = g.isOwner ? 'Excluir?' : 'Sair?';
+          setTimeout(() => {
+            delete btnDel.dataset.confirmar;
+            btnDel.className = 'btn-sec btn-xs';
+            btnDel.textContent = '🗑️';
+          }, 3500);
+          return;
+        }
         await RPG.groups.removerGrupoLocal(g.id);
       };
 
@@ -82,9 +95,13 @@ window.RPG.launcher = (function () {
     if (RPG.tutorial) RPG.tutorial.fecharSemMarcar && RPG.tutorial.fecharSemMarcar();
     renderPerfilCard();
     renderListaGruposLauncher();
+    // Já existe algo aberto por trás? Então dá para voltar sem perder nada
+    const btnVoltar = document.getElementById('ln-btn-voltar');
+    if (btnVoltar) btnVoltar.classList.toggle('hidden', !jaEntrou);
   }
 
   function fecharLauncher() {
+    jaEntrou = true;
     aberto = false;
     const ov = document.getElementById('launcher-overlay');
     if (ov) ov.classList.add('hidden');
@@ -93,7 +110,10 @@ window.RPG.launcher = (function () {
   async function entrarModoRpgMestre() {
     await salvarUltimoModo('rpg_gm');
     fecharLauncher();
-    if (RPG.groups) RPG.groups.ativarLayoutDiscord(false);
+    if (RPG.groups) {
+      await RPG.groups.sairDoGrupo();
+      RPG.groups.ativarLayoutDiscord(false);
+    }
     if (RPG.net && !RPG.state.souMestre) {
       RPG.net.sairDaSala();
     }
@@ -126,7 +146,10 @@ window.RPG.launcher = (function () {
 
     await salvarUltimoModo('rpg_player');
     fecharLauncher();
-    if (RPG.groups) RPG.groups.ativarLayoutDiscord(false);
+    if (RPG.groups) {
+      await RPG.groups.sairDoGrupo();
+      RPG.groups.ativarLayoutDiscord(false);
+    }
     const inpDest = document.getElementById('id-destino');
     if (inpDest) inpDest.value = idLimpo;
     if (RPG.net) RPG.net.conectarEm(idLimpo);
@@ -142,7 +165,11 @@ window.RPG.launcher = (function () {
     if (RPG.groups) {
       const lista = RPG.groups.getGrupos();
       if (lista.length) {
-        await RPG.groups.abrirGrupo(lista[0].id);
+        // Volta ao grupo que já está aberto ou ao último usado
+        const prof = RPG.profile ? RPG.profile.getProfile() : null;
+        const atual = RPG.groups.getGrupoAtivo();
+        const ultimo = lista.find((g) => prof && g.id === prof.lastGroupId);
+        await RPG.groups.abrirGrupo((atual || ultimo || lista[0]).id);
       } else {
         const padrao = await RPG.groups.criarGrupo({ name: 'Taverna dos Amigos', icon: '🐉' });
         await RPG.groups.abrirGrupo(padrao.id);
@@ -174,11 +201,8 @@ window.RPG.launcher = (function () {
 
     const prof = RPG.profile ? RPG.profile.getProfile() : null;
     if (prof && prof.skipLauncher && !salaParam && !grupoParam) {
-      if (prof.lastMode === 'discord') {
-        await entrarModoDiscord();
-        return;
-      }
-      await entrarModoRpgMestre();
+      if (prof.lastMode === 'discord') await entrarModoDiscord();
+      else await entrarModoRpgMestre();
       return;
     }
 
@@ -195,6 +219,9 @@ window.RPG.launcher = (function () {
         if (RPG.profile) RPG.profile.definirPreferenciasLauncher({ skipLauncher: !!chkSkip.checked });
       };
     }
+
+    const btnVoltar = document.getElementById('ln-btn-voltar');
+    if (btnVoltar) btnVoltar.onclick = fecharLauncher;
 
     const btnMestre = document.getElementById('ln-btn-rpg-gm');
     if (btnMestre) btnMestre.onclick = () => entrarModoRpgMestre();

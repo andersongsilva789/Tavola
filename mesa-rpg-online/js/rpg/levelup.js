@@ -36,7 +36,7 @@ window.RPG.levelup = (function () {
 
   // Tabela oficial de Espaços de Magia (Meio-Conjuradores: Paladino / Ranger)
   const HALF_SLOTS = {
-    1: {},
+    1:  { 1: 2 }, // Regra 2024: paladino e ranger conjuram desde o 1º nível
     2:  { 1: 2 },
     3:  { 1: 3 },
     4:  { 1: 3 },
@@ -143,24 +143,7 @@ window.RPG.levelup = (function () {
   }
 
   function sincronizarHpNoTokenVtt() {
-    const s = RPG.state.sheet;
-    if (!s || !RPG.vtt) return;
-    const tokens = Object.values(RPG.state.tokens || {});
-    const meuId = RPG.state.peerId;
-    const nome = (s.nome || '').trim().toLowerCase();
-    const alvo = tokens.find((t) => t.sheetLinked && (!RPG.permissions || RPG.permissions.podeControlarToken(t, meuId)))
-      || tokens.find((t) => meuId && t.ownerPeerId === meuId && (!RPG.permissions || !RPG.permissions.ehMonstroOuNpc(t)))
-      || (RPG.permissions && RPG.permissions.isGM()
-        ? tokens.find((t) => nome && (t.nome || '').trim().toLowerCase() === nome && !RPG.permissions.ehMonstroOuNpc(t))
-        : null);
-
-    if (!alvo) return;
-    alvo.hpMax = Math.max(1, Number(s.pvMax) || 1);
-    alvo.hp = Math.min(alvo.hpMax, Math.max(0, Number(s.pvAtual) || alvo.hpMax));
-    RPG.saveLocal();
-    RPG.vtt.sincronizarPainelToken();
-    RPG.vtt.desenhar();
-    if (RPG.net) RPG.net.enviarParaTodos({ tipo: 'TOKEN_UPSERT', token: alvo });
+    if (RPG.combat) RPG.combat.sincronizarFichaParaToken();
   }
 
   // ===== AÇÕES EXCLUSIVAS DO MESTRE (ESCUDO DO MESTRE) =====
@@ -846,7 +829,9 @@ window.RPG.levelup = (function () {
     }
 
     // 3. Limpa liberação pendente, persiste, atualiza token VTT e notifica mesa
-    s.pendingLevelUp = null;
+    // Se o Mestre liberou vários níveis de uma vez, os que faltam continuam liberados
+    const alvoLiberado = Number(s.pendingLevelUp && s.pendingLevelUp.targetLevel) || 0;
+    if (alvoLiberado <= d.novoNivel) s.pendingLevelUp = null;
     RPG.saveLocal();
     sincronizarHpNoTokenVtt();
     if (RPG.sheet && RPG.sheet.render) RPG.sheet.render();

@@ -237,7 +237,8 @@ window.RPG.initiative = (function () {
     }
 
     const ativoAnterior = forcarPrimeiro ? null : (manterId || (obterAtivo() && obterAtivo().id) || null);
-    ini.sort((a, b) => Number(b.valor || 0) - Number(a.valor || 0));
+    // Empate: vale o maior modificador de Destreza
+    ini.sort((a, b) => Number(b.valor || 0) - Number(a.valor || 0) || Number(b.desempate || 0) - Number(a.desempate || 0));
 
     let marcou = false;
     if (ativoAnterior) {
@@ -279,15 +280,26 @@ window.RPG.initiative = (function () {
 
     const ini = obterLista();
     const estavaVazia = ini.length === 0;
+    // Depois de reabrir o app, a rodada e o turno salvos mostram que o combate já tinha começado
+    if (obterRodada() > 1 || ini.findIndex((c) => c.ativo) > 0) combateIniciado = true;
     const ativoAntes = obterAtivo() ? obterAtivo().id : null;
 
     lista.forEach((item, idx) => {
       if (!item || !String(item.nome || '').trim()) return;
       const nomeLimpo = String(item.nome).trim();
+      const desempate = Number(item.desempate) || 0;
+      // Rolar de novo troca o valor em vez de criar um combatente repetido
+      const repetido = item.substituir && ini.find((c) => norm(c.nome) === norm(nomeLimpo) && (c.ownerPeerId || '') === (item.ownerPeerId || ''));
+      if (repetido) {
+        repetido.valor = Number.isFinite(Number(item.valor)) ? Number(item.valor) : repetido.valor;
+        repetido.desempate = desempate;
+        return;
+      }
       const entrada = {
         id: 'ini_' + Date.now() + '_' + idx + '_' + Math.floor(Math.random() * 10000),
         nome: nomeLimpo,
         valor: Number.isFinite(Number(item.valor)) ? Number(item.valor) : 10,
+        desempate,
         ativo: false
       };
       if (item.tokenId) entrada.tokenId = item.tokenId;
@@ -353,6 +365,8 @@ window.RPG.initiative = (function () {
       ultimoTurnoNotificado = '';
     } else if (eraAtivo) {
       const novoIdx = idx < ini.length ? idx : 0;
+      // Saiu o último da ordem durante o turno dele: a vez volta ao topo em uma nova rodada
+      if (idx >= ini.length) RPG.state.iniciativaRodada = obterRodada() + 1;
       ini.forEach((c, i) => { c.ativo = i === novoIdx; });
     }
 
@@ -388,6 +402,7 @@ window.RPG.initiative = (function () {
 
     let atual = ini.findIndex((c) => c.ativo);
     if (atual === -1) atual = 0;
+    if (atual === 0 && obterRodada() <= 1) return false; // já é o começo do combate
 
     let anterior = atual - 1;
     if (anterior < 0) {
@@ -566,7 +581,7 @@ window.RPG.initiative = (function () {
             const tok = encontrarTokenPrincipal(c);
             const imgInfo = tok && RPG.vtt && RPG.vtt.obterSrcImagemToken ? RPG.vtt.obterSrcImagemToken(tok) : null;
             const cor = (tok && tok.cor) || '#5865f2';
-            const inicial = (c.nome || '?').trim()[0].toUpperCase();
+            const inicial = RPG.inicial(c.nome);
             const ehMeu = ehMeuTurno(c);
             const encerrou = c.ativo && turnoEncerradoInfo && (!turnoEncerradoInfo.entryId || turnoEncerradoInfo.entryId === c.id);
             const condsVisiveis = (tok && RPG.conditions && RPG.conditions.ehVisivelParaMim(tok))

@@ -225,7 +225,23 @@ window.RPG.combatBar = (function () {
     render();
   }
 
-  async function executarOuSolicitarAcao({ acao, alvo = '', descricao = '', formula = '', slot = 'action' }) {
+  // O Mestre controlando um monstro usa os ataques do monstro; nos outros casos valem as armas da ficha
+  function obterAtaquesDisponiveis() {
+    const tok = obterTokenReferencia();
+    if (souMestre() && tok && Array.isArray(tok.ataques) && tok.ataques.length) return tok.ataques;
+    if (souMestre() && tok && RPG.permissions && RPG.permissions.ehMonstroOuNpc(tok)) return [];
+    const sheet = RPG.state.sheet || {};
+    return Array.isArray(sheet.armas) ? sheet.armas : [];
+  }
+
+  function preencherFormulas(ataque, magia) {
+    const inpFormula = document.getElementById('cb-formula');
+    const inpDano = document.getElementById('cb-damage');
+    if (inpFormula) inpFormula.value = ataque ? `1d20${RPG.combat.normalizarBonus(ataque.bonus)}` : '';
+    if (inpDano) inpDano.value = ataque ? RPG.extrairFormula(ataque.dano) : magia ? RPG.extrairFormula(magia.desc) : '';
+  }
+
+  async function executarOuSolicitarAcao({ acao, alvoId = '', alvo = '', descricao = '', formula = '', dano = '', tipoDano = '', slot = 'action', espacoGasto = '' }) {
     const tok = obterTokenReferencia();
     const ator = obterNomeAtor();
     const precisaAprovacao = !souMestre() && !!RPG.state.battleMode && RPG.permissions;
@@ -235,9 +251,13 @@ window.RPG.combatBar = (function () {
         tokenId: tok ? tok.id : '',
         tokenName: ator,
         actionType: acao.tipoAcao,
+        targetId: alvoId,
         targetName: alvo,
         description: descricao,
         rollFormula: formula,
+        damageFormula: dano,
+        damageType: tipoDano,
+        espacoGasto,
         rollLabel: acao.nome,
         economySlot: slot
       });
@@ -248,48 +268,18 @@ window.RPG.combatBar = (function () {
     }
 
     // Execução direta (Mestre ou fora do Modo Batalha) — rola física 3D primeiro se ativa
-    let textoChat = `${acao.icone} ${ator} usou ${acao.nome}${alvo ? ' em ' + alvo : ''}: ${descricao}`;
-    let tipoPkt = acao.id === 'spell' ? 'magia' : 'chat';
-    let rollData = null;
-    let resRoll = null;
-    if (formula) {
-      resRoll = RPG.rolarExpressaoCom3D
-        ? await RPG.rolarExpressaoCom3D(formula, { segredo: false })
-        : (RPG.rolarExpressao ? RPG.rolarExpressao(formula) : null);
-      if (resRoll) {
-        tipoPkt = 'dado';
-        textoChat += ` • Rolagem: ${resRoll.texto}`;
-        rollData = {
-          autor: ator,
-          label: acao.nome,
-          formula: resRoll.formula,
-          qtd: resRoll.qtd,
-          lados: resRoll.lados,
-          mod: resRoll.mod,
-          rolls: resRoll.rolls,
-          rollsTexto: resRoll.rollsTexto,
-          total: resRoll.total,
-          critTipo: resRoll.critTipo || '',
-          segredo: false
-        };
-      }
+    const prefixo = `${acao.icone} ${ator} usou ${acao.nome}${alvo ? ' em ' + alvo : ''}: ${descricao}`;
+    const autorChat = souMestre() ? '⚔️ Combate' : RPG.getNome();
+    if (formula || dano) {
+      await RPG.combat.resolverAtaque({
+        ator, autorChat, alvoId, alvoNome: alvo, rotulo: acao.nome,
+        formulaAtaque: formula, formulaDano: dano, tipoDano, prefixo
+      });
+    } else {
+      const pacote = { tipo: acao.id === 'spell' ? 'magia' : 'chat', autor: autorChat, texto: prefixo };
+      RPG.mostrarNoChat(pacote);
+      if (RPG.net) RPG.net.enviarParaTodos(pacote);
     }
-
-    const pacote = {
-      tipo: tipoPkt,
-      autor: souMestre() ? '⚔️ Combate' : RPG.getNome(),
-      texto: textoChat
-    };
-    if (rollData) pacote.rollData = rollData;
-    RPG.mostrarNoChat(pacote);
-    if (rollData && RPG.dice3d) {
-      if (resRoll && resRoll.origem === '3d') {
-        RPG.dice3d.exibirResultadoAposFisica(rollData, resRoll.diceSeq);
-      } else {
-        RPG.dice3d.mostrarResultadoRemoto(rollData);
-      }
-    }
-    if (RPG.net) RPG.net.enviarParaTodos(pacote);
 
     if (slot) marcarEconomia(slot, true);
     mostrarFeedback(`✅ ${acao.icone} ${acao.nome} registrada${alvo ? ' em ' + alvo : ''}!`, 'aprovado');
@@ -337,7 +327,6 @@ window.RPG.combatBar = (function () {
     const wrap = document.getElementById('cb-item-wrap');
     const lbl = document.getElementById('cb-item-label');
     const sel = document.getElementById('cb-item-select');
-    const inpFormula = document.getElementById('cb-formula');
     const selSlot = document.getElementById('cb-slot');
     if (!wrap || !sel || !lbl) return;
 
@@ -345,19 +334,13 @@ window.RPG.combatBar = (function () {
     const sheet = RPG.state.sheet || {};
 
     if (acaoId === 'attack') {
-      const armas = Array.isArray(sheet.armas) ? sheet.armas : [];
+      const armas = obterAtaquesDisponiveis();
       wrap.classList.remove('hidden');
-      lbl.textContent = 'Arma / Ataque (da Ficha)';
+      lbl.textContent = 'Arma / Ataque';
       sel.innerHTML = '<option value="">Ataque genérico / corpo a corpo</option>' +
         armas.map((a, idx) => `<option value="arma:${idx}">${esc(a.nome)} (${esc(a.bonus || '+0')} • ${esc(a.dano || '1d4')})</option>`).join('');
-      if (armas.length) {
-        sel.value = 'arma:0';
-        const b = String(armas[0].bonus || '').trim();
-        const mod = b.startsWith('+') || b.startsWith('-') ? b : (b ? '+' + b : '');
-        if (inpFormula) inpFormula.value = `1d20${mod}`;
-      } else if (inpFormula) {
-        inpFormula.value = '1d20';
-      }
+      if (armas.length) sel.value = 'arma:0';
+      preencherFormulas(armas[0] || { bonus: 0, dano: '' }, null);
       if (selSlot) selSlot.value = 'action';
       return;
     }
@@ -374,14 +357,14 @@ window.RPG.combatBar = (function () {
       } else if (selSlot) {
         selSlot.value = 'action';
       }
-      if (inpFormula) inpFormula.value = '';
+      preencherFormulas(null, magias[0]);
       return;
     }
 
     // Ajudar
     wrap.classList.add('hidden');
     sel.innerHTML = '';
-    if (inpFormula) inpFormula.value = '';
+    preencherFormulas(null, null);
     if (selSlot) selSlot.value = 'action';
   }
 
@@ -399,14 +382,15 @@ window.RPG.combatBar = (function () {
     if (descHintEl) descHintEl.textContent = acao.dica;
 
     const esc = RPG.esc;
-    const tokens = Object.values(RPG.state.tokens || {});
+    // Quem está escondido na névoa ou invisível não aparece na lista de alvos do jogador
+    const tokens = Object.values(RPG.state.tokens || {}).filter((t) => !RPG.vtt || !RPG.vtt.tokenVisivelParaMim || RPG.vtt.tokenVisivelParaMim(t));
     const optPadrao = acao.id === 'help'
       ? '<option value="">Escolha um aliado...</option>'
       : '<option value="">Sem alvo específico</option>';
     selAlvo.innerHTML = optPadrao + tokens.map((t) => {
       const tipo = RPG.permissions ? RPG.permissions.tipoToken(t) : (t.tipo || 'player');
       const tag = tipo === 'monster' ? 'Monstro' : tipo === 'npc' ? 'NPC' : 'Jogador';
-      return `<option value="${esc(t.nome)}">${esc(t.nome)} (${tag})</option>`;
+      return `<option value="${esc(t.id)}">${esc(t.nome)} (${tag})</option>`;
     }).join('');
 
     preencherOpcoesEquipamentoPopup(acao.id);
@@ -442,19 +426,39 @@ window.RPG.combatBar = (function () {
     const inpFormula = document.getElementById('cb-formula');
     const selSlot = document.getElementById('cb-slot');
 
-    const alvo = selAlvo ? selAlvo.value : '';
+    const alvoId = selAlvo ? selAlvo.value : '';
+    const tokAlvo = RPG.state.tokens[alvoId];
+    const alvo = tokAlvo ? tokAlvo.nome : '';
     const nota = inpNota ? inpNota.value.trim() : '';
     const formula = inpFormula ? inpFormula.value.trim() : '';
+    const inpDano = document.getElementById('cb-damage');
+    const dano = inpDano ? inpDano.value.trim() : '';
+    const invalida = [formula, dano].find((f) => f && !RPG.parsearFormula(f));
+    if (invalida) {
+      mostrarFeedback(`A fórmula "${invalida}" não é válida. Use algo como 1d20+5.`, 'recusado');
+      return;
+    }
+    let tipoDano = '';
+    let espacoGasto = '';
     const slot = selSlot ? selSlot.value : acao.slotPadrao;
     const itemVal = selItem ? selItem.value : '';
 
     let detalheItem = '';
     const sheet = RPG.state.sheet || {};
     if (itemVal.startsWith('arma:')) {
-      const arma = (sheet.armas || [])[Number(itemVal.slice(5))];
+      const arma = obterAtaquesDisponiveis()[Number(itemVal.slice(5))];
+      if (arma) tipoDano = arma.tipo || '';
       if (arma) detalheItem = `${arma.nome} (${arma.dano || '1d4'}${arma.tipo ? ' ' + arma.tipo : ''})`;
     } else if (itemVal.startsWith('magia:')) {
       const mag = (sheet.magiasConhecidas || [])[Number(itemVal.slice(6))];
+      if (mag && RPG.sheet.gastarEspaco) {
+        const gasto = RPG.sheet.gastarEspaco(mag.nivel);
+        if (!gasto.ok) {
+          mostrarFeedback(`Sem espaços de magia de ${mag.nivel}º círculo ou maior. Faça um descanso.`, 'recusado');
+          return;
+        }
+        espacoGasto = gasto.chave;
+      }
       if (mag) detalheItem = `${mag.nome} (${mag.nivel === 0 ? 'Truque' : mag.nivel + 'º Círculo'}${mag.alcance ? ', ' + mag.alcance : ''})`;
     }
 
@@ -465,7 +469,7 @@ window.RPG.combatBar = (function () {
     else descricao = acao.dica;
 
     fecharPopup();
-    executarOuSolicitarAcao({ acao, alvo, descricao, formula, slot });
+    executarOuSolicitarAcao({ acao, alvoId, alvo, descricao, formula, dano, tipoDano, slot, espacoGasto });
   }
 
   function acionarBotao(acaoId) {
@@ -539,18 +543,15 @@ window.RPG.combatBar = (function () {
       selItem.onchange = () => {
         const val = selItem.value;
         const sheet = RPG.state.sheet || {};
-        const inpFormula = document.getElementById('cb-formula');
         const selSlot = document.getElementById('cb-slot');
         if (val.startsWith('arma:')) {
-          const arma = (sheet.armas || [])[Number(val.slice(5))];
-          if (arma && inpFormula) {
-            const b = String(arma.bonus || '').trim();
-            const mod = b.startsWith('+') || b.startsWith('-') ? b : (b ? '+' + b : '');
-            inpFormula.value = `1d20${mod}`;
-          }
+          preencherFormulas(obterAtaquesDisponiveis()[Number(val.slice(5))], null);
         } else if (val.startsWith('magia:')) {
           const mag = (sheet.magiasConhecidas || [])[Number(val.slice(6))];
+          preencherFormulas(null, mag);
           if (mag && selSlot) selSlot.value = detectarSlotPorTempo(mag.tempo);
+        } else {
+          preencherFormulas(popupAcaoAtual && popupAcaoAtual.id === 'attack' ? { bonus: 0, dano: '' } : null, null);
         }
       };
     }

@@ -360,6 +360,13 @@ window.RPG.monsters = (function () {
       nome,
       hp: monstro.pv,
       hpMax: monstro.pv,
+      ca: monstro.ca,
+      ataques: (monstro.acoes || []).filter((a) => a.ataqueBonus !== null).slice(0, 8).map((a) => ({
+        nome: a.nome,
+        bonus: RPG.fmtMod(a.ataqueBonus),
+        dano: (a.danos || []).map((d) => d.formula).join('+'),
+        tipo: (a.danos && a.danos[0] && a.danos[0].tipo) || ''
+      })),
       cor: monstro.cor,
       escala: monstro.escala
     }));
@@ -375,6 +382,7 @@ window.RPG.monsters = (function () {
       entradasIni.push({
         nome: `${monstro.nome} (${qtd}x)`,
         valor: val,
+        desempate: monstro.iniciativaBonus,
         tokenIds: tokensCriados.map((t) => t.id)
       });
     } else {
@@ -385,6 +393,7 @@ window.RPG.monsters = (function () {
         entradasIni.push({
           nome,
           valor: val,
+          desempate: monstro.iniciativaBonus,
           tokenId: tokensCriados[idx] ? tokensCriados[idx].id : ''
         });
       }
