@@ -33,6 +33,9 @@ jobs:
 
       - name: Configurar Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # O padrão inclui 'tools', pacote que o Google removeu do SDK
+          packages: 'platform-tools'
 
       - name: Instalar dependências Node
         env:
