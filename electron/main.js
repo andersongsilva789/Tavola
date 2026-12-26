@@ -15,6 +15,9 @@ const {
   shell
 } = require('electron');
 
+// A pasta de dados mantém o nome antigo do app: mudar isto faria perfis, grupos e fichas sumirem
+app.setPath('userData', path.join(app.getPath('appData'), 'mesa-rpg-online-p2p'));
+
 const ESQUEMA = 'mesa';
 const APP_BUILD = '2.3.1';
 let pendingScreenChoice = null; // { sourceId, includeAudio }
@@ -164,7 +167,7 @@ function criarJanelaPrincipal() {
     height: 860,
     minWidth: 960,
     minHeight: 620,
-    title: `Mesa RPG Online P2P — D&D 5e / 2024 (v${APP_BUILD})`,
+    title: `Távola (v${APP_BUILD})`,
     icon: path.join(__dirname, 'icon.ico'),
     backgroundColor: '#141517',
     autoHideMenuBar: true,

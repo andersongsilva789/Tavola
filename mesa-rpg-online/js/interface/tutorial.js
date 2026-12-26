@@ -5,7 +5,7 @@ window.RPG.tutorial = (function () {
 
   const ETAPAS = [
     {
-      titulo: '🐉 Bem-vindo à Mesa RPG P2P',
+      titulo: '🐉 Bem-vindo à Távola',
       alvos: ['#side-sala'],
       preferencia: 'esquerda',
       corpoHtml: `

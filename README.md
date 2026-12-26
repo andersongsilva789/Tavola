@@ -1,4 +1,4 @@
-# 🐉 Mesa RPG Online P2P — D&D 5e / 2024
+# 🐉 Távola
 
 **Versão:** `2.3.1` — o que mudou está em [`O-QUE-FOI-FEITO.txt`](O-QUE-FOI-FEITO.txt)
 
@@ -53,7 +53,7 @@ npm run build:win
 
 Ao terminar, o executável portátil será gerado em:
 ```text
-dist\Mesa-RPG-Online-P2P-2.3.1-Portatil.exe
+dist\Tavola-2.3.1-Portatil.exe
 ```
 
 > **Dica:** Você pode encaminhar **apenas esse arquivo `.exe`** para seus jogadores no Windows — eles **não** precisarão instalar Node.js nem configurar nada, basta dar dois cliques no `.exe`!
@@ -72,7 +72,7 @@ Este repositório possui um workflow automático em `.github/workflows/build-and
 
 1. Abra a aba **Actions** do repositório no GitHub.
 2. Clique na execução mais recente do workflow **"Build Android APK (Capacitor)"** (ou clique em **Run workflow** para disparar manualmente).
-3. Na seção **Artifacts**, baixe o pacote **`Mesa-RPG-P2P-Android-debug`**.
+3. Na seção **Artifacts**, baixe o pacote **`Tavola-Android-debug`**.
 4. Extraia o arquivo `app-debug.apk`, transfira para o celular Android e instale (permitindo instalação de fontes desconhecidas se solicitado).
 5. Ao abrir o app e entrar no Canal de Voz P2P, conceda a permissão de **Microfone** (`RECORD_AUDIO`).
 

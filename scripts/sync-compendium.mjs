@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Coleta real e offline-ready do Compêndio SRD (2024 + 5e) para o Mesa RPG Online P2P.
+ * Coleta real e offline-ready do Compêndio SRD (2024 + 5e) para a Távola.
  * - Baixa todas as magias (Truques / 0º até 9º círculo) da Open5e API v2 (srd-2024)
  *   e complementa campos/magias com a D&D 5e API (dnd5eapi.co).
  * - Baixa todas as habilidades de classe (níveis 1 a 20) das 12 classes padrão via dnd5eapi.co

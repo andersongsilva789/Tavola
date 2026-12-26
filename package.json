@@ -1,7 +1,7 @@
 {
   "name": "mesa-rpg-online-p2p",
   "version": "2.3.1",
-  "description": "Mesa de RPG Online P2P — VTT, Ficha D&D 2024, Compêndio, Bestiário Open5e, Voz WebRTC e Trilha Sonora sincronizada",
+  "description": "Távola: grupos com voz e telas, e mesa de RPG P2P — VTT, Ficha D&D 2024, Compêndio, Bestiário Open5e, Voz WebRTC e Trilha Sonora sincronizada",
   "main": "electron/main.js",
   "private": true,
   "scripts": {
@@ -16,7 +16,7 @@
   },
   "build": {
     "appId": "br.com.mesarpg.p2p",
-    "productName": "Mesa RPG Online P2P",
+    "productName": "Távola",
     "asar": true,
     "directories": {
       "output": "dist"
@@ -37,10 +37,11 @@
         }
       ],
       "icon": "electron/icon.ico",
-      "artifactName": "Mesa-RPG-Online-P2P-${version}-Portatil.exe"
+      "executableName": "Tavola",
+      "artifactName": "Tavola-${version}-Portatil.exe"
     },
     "portable": {
-      "artifactName": "Mesa-RPG-Online-P2P-${version}-Portatil.exe"
+      "artifactName": "Tavola-${version}-Portatil.exe"
     }
   },
   "dependencies": {

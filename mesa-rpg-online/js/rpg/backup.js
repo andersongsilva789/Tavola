@@ -217,7 +217,7 @@ window.RPG.backup = (function () {
       if (obj.app !== APP_ID || obj.tipo !== 'campanha' || !Number.isFinite(Number(obj.schemaVersion)) || !obj.data || typeof obj.data !== 'object') {
         return {
           ok: false,
-          erro: 'Arquivo incompatível: este JSON não corresponde a um Backup de Campanha do Mesa RPG Online P2P.'
+          erro: 'Arquivo incompatível: este JSON não corresponde a um Backup de Campanha da Távola.'
         };
       }
       if (Number(obj.schemaVersion) > SCHEMA_VERSION) {
@@ -290,7 +290,7 @@ window.RPG.backup = (function () {
     } else {
       return {
         ok: false,
-        erro: 'Arquivo inválido: este JSON não parece ser uma Ficha D&D 2024 do Mesa RPG Online P2P.'
+        erro: 'Arquivo inválido: este JSON não parece ser uma Ficha D&D 2024 da Távola.'
       };
     }
 
