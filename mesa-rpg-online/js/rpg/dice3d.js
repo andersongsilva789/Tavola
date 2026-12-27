@@ -311,31 +311,8 @@ window.RPG.dice3d = (function () {
   function extrairValoresFisicos(rawRolls, parsed) {
     if (!Array.isArray(rawRolls) || !rawRolls.length) return null;
 
-    // d100 físico no dice-box: soma de dado de dezena (d100: 0..90) + unidade (d10: 1..10 onde 10 = face 0)
-    // Exemplo real de mesa: 00 + 0 = 100; 30 + 0 = 30; 40 + 7 = 47
-    if (parsed.lados === 100) {
-      const dezenas = rawRolls
-        .filter((r) => r && (r.dieType === 'd100' || Number(r.sides) === 100))
-        .map((r) => Number(r.value));
-      const unidades = rawRolls
-        .filter((r) => r && (r.dieType === 'd10' || Number(r.sides) === 10))
-        .map((r) => Number(r.value));
-
-      if (dezenas.length < parsed.qtd || unidades.length < parsed.qtd) return null;
-
-      const combinados = [];
-      for (let i = 0; i < parsed.qtd; i++) {
-        const dez = dezenas[i];
-        const uniRaw = unidades[i];
-        if (!Number.isFinite(dez) || !Number.isFinite(uniRaw)) return null;
-        const uni = uniRaw === 10 ? 0 : uniRaw;
-        const val = (dez === 0 && uni === 0) ? 100 : (dez + uni);
-        if (val < 1 || val > 100) return null;
-        combinados.push(val);
-      }
-      return combinados;
-    }
-
+    // No d100 o dice-box já lança a dezena e a unidade juntas e devolve a soma pronta (1 a 100).
+    // Não peça um d10 a mais: ele aparece como dado extra na mesa e estraga o resultado.
     if (rawRolls.length < parsed.qtd) return null;
     const vals = [];
     for (let i = 0; i < parsed.qtd; i++) {
@@ -344,6 +321,23 @@ window.RPG.dice3d = (function () {
       vals.push(Math.round(v));
     }
     return vals;
+  }
+
+  // Com 2d100 ou mais, o dice-box avisa que terminou antes de todos os dados pararem.
+  // Espera até todos terem valor e nada mudar por meio segundo (o limite de tempo é de quem chama).
+  async function esperarVariosD100(qtd, desistiu) {
+    let anterior = '';
+    let estavel = 0;
+    while (!desistiu()) {
+      const rolls = diceBox.getRollResults().flatMap((g) => g.rolls || []);
+      const agora = rolls.map((r) => r.value).join(',');
+      const pronto = rolls.length === qtd && rolls.every((r) => Number.isFinite(r.value));
+      estavel = pronto && agora === anterior ? estavel + 1 : 0;
+      if (estavel >= 5) return rolls;
+      anterior = agora;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return null;
   }
 
   // FLUXO FÍSICA-PRIMEIRO (exclusivo da máquina de QUEM está rolando com 3D: ON):
@@ -365,9 +359,7 @@ window.RPG.dice3d = (function () {
     limparTela();
     tocarSomDados(parsed.qtd, '');
 
-    const notacao = parsed.lados === 100
-      ? [`${parsed.qtd}d100`, `${parsed.qtd}d10`]
-      : `${parsed.qtd}d${parsed.lados}`;
+    const notacao = `${parsed.qtd}d${parsed.lados}`;
     const cor = opcoes.segredo ? '#9333ea' : '#5865f2';
 
     try {
@@ -388,6 +380,7 @@ window.RPG.dice3d = (function () {
         timeoutId = setTimeout(() => concluir(null), 5500);
 
         Promise.resolve(diceBox.roll(notacao, { themeColor: cor }))
+          .then((res) => (parsed.lados === 100 && parsed.qtd > 1 ? esperarVariosD100(parsed.qtd, () => finalizado) : res))
           .then((res) => concluir(res))
           .catch(() => concluir(null));
       });

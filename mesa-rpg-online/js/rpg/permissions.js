@@ -81,6 +81,7 @@ window.RPG.permissions = (function () {
       'btn-copiar-link',
       'chk-aprovar-entrada-wrap',
       'btn-mapa',
+      'sel-grid-tipo',
       'btn-handout',
       'btn-add-token',
       'btn-modo-fog',
@@ -229,7 +230,7 @@ window.RPG.permissions = (function () {
       distMeters: Number(distMeters.toFixed(1)),
       distSquares: Number(distSquares.toFixed(1)),
       economySlot: 'movement',
-      summary: `Movimento de ${tok.nome} (${distMeters.toFixed(1)}m / ${distSquares.toFixed(1)} q)`
+      summary: `Movimento de ${tok.nome} (${distMeters.toFixed(1)}m / ${distSquares.toFixed(1)} ${RPG.grid.unidade(RPG.state.gridTipo)})`
     };
     return enviarSolicitacaoAoMestre(req);
   }
@@ -371,7 +372,7 @@ window.RPG.permissions = (function () {
           const chatPkt = {
             tipo: 'chat',
             autor: '⚔️ Batalha',
-            texto: `Mestre aprovou movimento de ${tok.nome} (${req.playerName}) — ${req.distMeters}m (${req.distSquares} q).`
+            texto: `Mestre aprovou movimento de ${tok.nome} (${req.playerName}) — ${req.distMeters}m (${req.distSquares} ${RPG.grid.unidade(RPG.state.gridTipo)}).`
           };
           RPG.mostrarNoChat(chatPkt);
           if (RPG.net) RPG.net.enviarParaTodos(chatPkt);
@@ -437,7 +438,7 @@ window.RPG.permissions = (function () {
     list.innerHTML = fila.map((req) => {
       const badgeTipo = req.kind === 'move' ? '👣 Movimento' : `⚔️ ${esc(req.actionType || 'Ação')}`;
       const detalhe = req.kind === 'move'
-        ? `Distância: <strong>${req.distMeters}m</strong> (${req.distSquares} quadrados)`
+        ? `Distância: <strong>${req.distMeters}m</strong> (${req.distSquares} ${RPG.state.gridTipo === 'hexagonal' ? 'hexágonos' : 'quadrados'})`
         : `${req.targetName ? `Alvo: <strong>${esc(req.targetName)}</strong> • ` : ''}${esc(req.description)}${req.rollFormula ? ` <code>${esc(req.rollFormula)}</code>` : ''}${req.damageFormula ? ` • Dano <code>${esc(req.damageFormula)}</code>` : ''}`;
 
       return `

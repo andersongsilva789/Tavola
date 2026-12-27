@@ -438,9 +438,16 @@ window.RPG.vtt = (function () {
     return GRID * escalaToken(t) * 0.42;
   }
 
-  function snap(v, escala = 1) {
-    if (escala % 2 === 0) return Math.round(v / GRID) * GRID;
-    return Math.floor(v / GRID) * GRID + GRID / 2;
+  const tipoGrid = () => RPG.grid.normalizar(RPG.state.gridTipo);
+
+  // Posição final do token: encaixada no espaço mais próximo quando "Grudar" está ligado
+  function encaixar(x, y, escala = 1) {
+    return grudarGrid ? RPG.grid.encaixar(x, y, escala, tipoGrid()) : { x, y };
+  }
+
+  function rotuloDistancia(x1, y1, x2, y2) {
+    const espacos = RPG.grid.distancia(x1, y1, x2, y2, tipoGrid());
+    return `${(espacos * RPG.grid.METROS).toFixed(1)}m (${espacos.toFixed(1).replace('.0', '')} ${RPG.grid.unidade(tipoGrid())})`;
   }
 
   // Na névoa, o jogador só enxerga (e só clica em) tokens de áreas reveladas ou o próprio token
@@ -539,10 +546,13 @@ window.RPG.vtt = (function () {
     if (mostrarGrid) {
       ctx.strokeStyle = 'rgba(255,255,255,0.14)';
       ctx.lineWidth = 1 / camera.scale;
+      ctx.save();
       ctx.beginPath();
-      for (let x = 0; x <= wArea; x += GRID) { ctx.moveTo(x, 0); ctx.lineTo(x, hArea); }
-      for (let y = 0; y <= hArea; y += GRID) { ctx.moveTo(0, y); ctx.lineTo(wArea, y); }
+      ctx.rect(0, 0, wArea, hArea);
+      ctx.clip();
+      RPG.grid.tracar(ctx, wArea, hArea, tipoGrid());
       ctx.stroke();
+      ctx.restore();
     }
 
     // 2b. Medidores de Área de Magia (abaixo dos tokens para não atrapalhar leitura nem cliques)
@@ -757,9 +767,6 @@ window.RPG.vtt = (function () {
     const desenharPreviewMovimento = (tok, tx, ty, etiqueta, corLinha = '#fbbf24') => {
       if (!tok) return;
       const raio = raioToken(tok);
-      const dist = Math.hypot(tx - tok.x, ty - tok.y);
-      const metros = (dist / GRID * 1.5).toFixed(1);
-      const quads = (dist / GRID).toFixed(1);
 
       ctx.save();
       ctx.beginPath();
@@ -788,7 +795,7 @@ window.RPG.vtt = (function () {
       ctx.restore();
 
       // Rótulo de distância em metros
-      const label = etiqueta || `${metros}m (${quads} q)`;
+      const label = etiqueta || rotuloDistancia(tok.x, tok.y, tx, ty);
       const mx = (tok.x + tx) / 2;
       const my = (tok.y + ty) / 2 - 14;
       ctx.font = 'bold 12px system-ui';
@@ -803,12 +810,14 @@ window.RPG.vtt = (function () {
 
     if (arrastandoPreview && RPG.state.tokens[arrastandoPreview.tokenId]) {
       const tk = RPG.state.tokens[arrastandoPreview.tokenId];
-      desenharPreviewMovimento(tk, arrastandoPreview.x, arrastandoPreview.y, null, '#fbbf24');
+      const fim = encaixar(arrastandoPreview.x, arrastandoPreview.y, escalaToken(tk));
+      const etiqueta = rotuloDistancia(tk.x, tk.y, fim.x, fim.y);
+      desenharPreviewMovimento(tk, arrastandoPreview.x, arrastandoPreview.y, etiqueta, '#fbbf24');
     }
     if (RPG.state.myPendingAction && RPG.state.myPendingAction.kind === 'move') {
       const req = RPG.state.myPendingAction;
       const tk = RPG.state.tokens[req.tokenId];
-      if (tk) desenharPreviewMovimento(tk, req.toX, req.toY, `⏳ ${req.distMeters}m (${req.distSquares} q)`, '#fbbf24');
+      if (tk) desenharPreviewMovimento(tk, req.toX, req.toY, `⏳ ${req.distMeters}m (${req.distSquares} ${RPG.grid.unidade(tipoGrid())})`, '#fbbf24');
     }
     if (RPG.permissions && RPG.permissions.isGM() && Array.isArray(RPG.state.pendingActions)) {
       RPG.state.pendingActions.forEach((req) => {
@@ -838,7 +847,7 @@ window.RPG.vtt = (function () {
       ctx.drawImage(fogCanvas, 0, 0);
     }
 
-    // 5. Régua (1 quadrado = 1,5m)
+    // 5. Régua (1 espaço = 1,5m)
     if (regua) {
       ctx.beginPath();
       ctx.setLineDash([8, 6]);
@@ -849,8 +858,11 @@ window.RPG.vtt = (function () {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      const dist = Math.hypot(regua.x2 - regua.x1, regua.y2 - regua.y1);
-      const label = `${(dist / GRID * 1.5).toFixed(1)}m (${(dist / GRID).toFixed(1)} q)`;
+      // No hexagonal a régua conta de espaço a espaço; no quadrado mede a linha reta
+      const hex = tipoGrid() === 'hexagonal';
+      const ini = hex ? RPG.grid.encaixar(regua.x1, regua.y1, 1, 'hexagonal') : { x: regua.x1, y: regua.y1 };
+      const fim = hex ? RPG.grid.encaixar(regua.x2, regua.y2, 1, 'hexagonal') : { x: regua.x2, y: regua.y2 };
+      const label = rotuloDistancia(ini.x, ini.y, fim.x, fim.y);
       const mx = (regua.x1 + regua.x2) / 2, my = (regua.y1 + regua.y2) / 2 - 14;
       ctx.font = 'bold 13px system-ui';
       const w = ctx.measureText(label).width + 12;
@@ -885,6 +897,7 @@ window.RPG.vtt = (function () {
     const chkFog = document.getElementById('chk-fog');
     if (chkFog) chkFog.checked = !!RPG.state.fogEnabled;
     selecionarToken(null);
+    aplicarTipoGrid(RPG.state.gridTipo);
     atualizarBadgeAreas();
     let customId = '';
     try { customId = localStorage.getItem('rpg_mapa_custom_id') || ''; } catch (e) {}
@@ -907,6 +920,7 @@ window.RPG.vtt = (function () {
     RPG.state.mapaDataUrl = dataUrl;
     mapaCustomAtivoId = customId;
     lembrarMapaCustom(customId);
+    aplicarGridDoMapa();
     RPG.saveLocal();
     const img = new Image();
     img.onload = () => {
@@ -926,6 +940,7 @@ window.RPG.vtt = (function () {
     mapaCustomAtivoId = null;
     mapaImg = canvasPreset;
     lembrarMapaCustom('');
+    aplicarGridDoMapa();
     RPG.saveLocal();
     desenhar();
     return true;
@@ -937,6 +952,7 @@ window.RPG.vtt = (function () {
     mapaCustomAtivoId = null;
     mapaImg = null;
     lembrarMapaCustom('');
+    aplicarGridDoMapa();
     RPG.saveLocal();
     desenhar();
   }
@@ -1027,7 +1043,7 @@ window.RPG.vtt = (function () {
   }
 
   function getGridConfig() {
-    return { mostrarGrid: !!mostrarGrid, grudarGrid: !!grudarGrid };
+    return { mostrarGrid: !!mostrarGrid, grudarGrid: !!grudarGrid, gridTipo: tipoGrid() };
   }
 
   function setGridConfig(cfg = {}) {
@@ -1315,6 +1331,19 @@ window.RPG.vtt = (function () {
     RPG.logSistema(`🖼️ Retrato aplicado em ${t.nome} (${resultado.width}x${resultado.height}px, ${Math.round(resultado.dataUrl.length / 1024)} KB).`);
   }
 
+  function aplicarUrlDeImagem(t, url) {
+    t.imgHash = '';
+    t.avatarUrl = url;
+    atualizarBotaoLimparImagem(t);
+    RPG.saveLocal();
+    desenhar();
+    if (RPG.net) {
+      RPG.net.enviarParaTodos({ tipo: 'TOKEN_UPSERT', token: t });
+      if (RPG.net.renderizarParticipantes) RPG.net.renderizarParticipantes();
+    }
+    if (RPG.initiative && RPG.initiative.renderBarraVTT) RPG.initiative.renderBarraVTT();
+  }
+
   function gerarRetratoDiceBearNoSelecionado() {
     const t = RPG.state.tokens[tokenSelId];
     if (!t) return;
@@ -1323,17 +1352,7 @@ window.RPG.vtt = (function () {
     const seed = encodeURIComponent(dicebearSalt === 1 && !t.avatarUrl ? base : `${base}_${dicebearSalt}`);
     const url = `https://api.dicebear.com/9.x/adventurer/svg?seed=${seed}`;
     cacheImagensToken.delete(url);
-    t.imgHash = '';
-    t.avatarUrl = url;
-    atualizarBotaoLimparImagem(t);
-    RPG.saveLocal();
-    desenhar();
-
-    if (RPG.net) {
-      RPG.net.enviarParaTodos({ tipo: 'TOKEN_UPSERT', token: t });
-      if (RPG.net.renderizarParticipantes) RPG.net.renderizarParticipantes();
-    }
-    if (RPG.initiative && RPG.initiative.renderBarraVTT) RPG.initiative.renderBarraVTT();
+    aplicarUrlDeImagem(t, url);
     RPG.logSistema(`🎲 Retrato gerado (DiceBear) para ${t.nome}.`);
   }
 
@@ -1618,13 +1637,12 @@ window.RPG.vtt = (function () {
       if (arrastandoPreview && RPG.state.tokens[arrastandoPreview.tokenId]) {
         const t = RPG.state.tokens[arrastandoPreview.tokenId];
         const esc = escalaToken(t);
-        const destX = grudarGrid ? snap(arrastandoPreview.x, esc) : arrastandoPreview.x;
-        const destY = grudarGrid ? snap(arrastandoPreview.y, esc) : arrastandoPreview.y;
+        const { x: destX, y: destY } = encaixar(arrastandoPreview.x, arrastandoPreview.y, esc);
         const dist = Math.hypot(destX - t.x, destY - t.y);
         arrastandoPreview = null;
         if (dist > 8 && RPG.permissions) {
-          const distSquares = dist / GRID;
-          const distMeters = distSquares * 1.5;
+          const distSquares = RPG.grid.distancia(t.x, t.y, destX, destY, tipoGrid());
+          const distMeters = distSquares * RPG.grid.METROS;
           RPG.permissions.solicitarMovimento(t, destX, destY, distMeters, distSquares);
         }
         desenhar();
@@ -1632,7 +1650,8 @@ window.RPG.vtt = (function () {
       if (arrastandoToken && RPG.state.tokens[arrastandoToken]) {
         const t = RPG.state.tokens[arrastandoToken];
         const esc = escalaToken(t);
-        if (grudarGrid) { t.x = snap(t.x, esc); t.y = snap(t.y, esc); desenhar(); }
+        Object.assign(t, encaixar(t.x, t.y, esc));
+        desenhar();
         RPG.saveLocal();
         RPG.net.enviarParaTodos({ tipo: 'TOKEN_MOVE', id: t.id, x: t.x, y: t.y });
       }
@@ -1677,6 +1696,7 @@ window.RPG.vtt = (function () {
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         fecharGaleriaMapas();
+        fecharGaleriaTokens();
         fecharMenuAreas();
         if (modo === 'area' || areaEmColocacao) cancelarColocacaoArea(true);
       }
@@ -1723,7 +1743,7 @@ window.RPG.vtt = (function () {
       const cy = (canvas.height / 2 - camera.y) / camera.scale;
       const tok = {
         id, nome: RPG.state.sheet.nome || RPG.getNome(),
-        x: grudarGrid ? snap(cx) : cx, y: grudarGrid ? snap(cy) : cy,
+        ...encaixar(cx, cy),
         cor: cores[Math.floor(Math.random() * cores.length)],
         hp: Math.max(0, Number(RPG.state.sheet.pvAtual) || 0), hpMax: Math.max(1, Number(RPG.state.sheet.pvMax) || 1),
         ca: RPG.combat.caTotalDaFicha(),
@@ -1778,6 +1798,10 @@ window.RPG.vtt = (function () {
       definirModo('fog');
     };
     document.getElementById('chk-grid').onchange = (e) => { mostrarGrid = e.target.checked; desenhar(); };
+    document.getElementById('sel-grid-tipo').onchange = (e) => {
+      definirTipoGrid(e.target.value);
+      RPG.logSistema(`Grid ${tipoGrid()} ativado neste mapa.`);
+    };
     document.getElementById('chk-snap').onchange = (e) => { grudarGrid = e.target.checked; };
     document.getElementById('chk-fog').onchange = (e) => {
       if (RPG.permissions && !RPG.permissions.isGM()) { e.target.checked = RPG.state.fogEnabled; return; }
@@ -1846,6 +1870,11 @@ window.RPG.vtt = (function () {
       }
       e.target.value = '';
     };
+    document.getElementById('btn-token-galeria').onclick = abrirGaleriaTokens;
+    document.getElementById('btn-fechar-token-gallery').onclick = fecharGaleriaTokens;
+    document.getElementById('token-gallery-modal').addEventListener('click', (e) => {
+      if (e.target && e.target.id === 'token-gallery-modal') fecharGaleriaTokens();
+    });
     document.getElementById('btn-token-dicebear').onclick = gerarRetratoDiceBearNoSelecionado;
     document.getElementById('btn-token-img-clear').onclick = removerImagemDoTokenSelecionado;
 
@@ -1861,15 +1890,14 @@ window.RPG.vtt = (function () {
     redimensionar();
   }
 
-  function posicaoLivre(baseX, baseY, escala) {
+  function posicaoLivre(baseX, baseY, escala, tokens = Object.values(RPG.state.tokens)) {
     const passo = GRID * escala;
-    const ocupada = (px, py) => Object.values(RPG.state.tokens).some((t) => {
+    const ocupada = (px, py) => tokens.some((t) => {
       const distMin = (raioToken(t) + GRID * escala * 0.42) * 0.85;
       return Math.hypot(t.x - px, t.y - py) < distMin;
     });
 
-    const sx0 = grudarGrid ? snap(baseX, escala) : baseX;
-    const sy0 = grudarGrid ? snap(baseY, escala) : baseY;
+    const { x: sx0, y: sy0 } = encaixar(baseX, baseY, escala);
     if (!ocupada(sx0, sy0)) return { x: sx0, y: sy0 };
 
     // Espiral em grade a partir do centro da câmera para evitar sobreposição
@@ -1877,13 +1905,98 @@ window.RPG.vtt = (function () {
       for (let dy = -anel; dy <= anel; dy++) {
         for (let dx = -anel; dx <= anel; dx++) {
           if (Math.abs(dx) !== anel && Math.abs(dy) !== anel) continue;
-          const cx = sx0 + dx * passo;
-          const cy = sy0 + dy * passo;
+          const { x: cx, y: cy } = encaixar(sx0 + dx * passo, sy0 + dy * passo, escala);
           if (!ocupada(cx, cy)) return { x: cx, y: cy };
         }
       }
     }
-    return { x: sx0 + passo, y: sy0 + passo };
+    return encaixar(sx0 + passo, sy0 + passo, escala);
+  }
+
+  // ===== TIPO DE GRID (QUADRADO OU HEXAGONAL), LEMBRADO PARA CADA MAPA DO MESTRE =====
+  const CHAVE_GRID_MAPAS = 'rpg_grid_por_mapa';
+  const chaveMapaAtual = () => RPG.state.mapaPresetId || mapaCustomAtivoId || (RPG.state.mapaDataUrl ? 'imagem' : 'sem_mapa');
+
+  function lerGridsPorMapa() {
+    try { return JSON.parse(localStorage.getItem(CHAVE_GRID_MAPAS) || '{}') || {}; } catch (e) { return {}; }
+  }
+
+  function lembrarGridDoMapa(chave, tipo) {
+    const mapas = lerGridsPorMapa();
+    mapas[chave] = RPG.grid.normalizar(tipo);
+    try { localStorage.setItem(CHAVE_GRID_MAPAS, JSON.stringify(mapas)); } catch (e) {}
+  }
+
+  function prepararGridDoMapa(chave, tipo) {
+    lembrarGridDoMapa(chave, tipo);
+    aplicarTipoGrid(tipo);
+  }
+
+  function aplicarTipoGrid(tipo) {
+    RPG.state.gridTipo = RPG.grid.normalizar(tipo);
+    const sel = document.getElementById('sel-grid-tipo');
+    if (sel) sel.value = RPG.state.gridTipo;
+    desenhar();
+  }
+
+  function definirTipoGrid(tipo, lembrar = true) {
+    if (!RPG.state.souMestre) return;
+    const mudou = tipoGrid() !== RPG.grid.normalizar(tipo);
+    aplicarTipoGrid(tipo);
+    if (lembrar) lembrarGridDoMapa(chaveMapaAtual(), RPG.state.gridTipo);
+    if (!mudou) return;
+
+    if (RPG.net) RPG.net.enviarParaTodos({ tipo: 'GRID_TIPO', gridTipo: RPG.state.gridTipo });
+    if (grudarGrid) {
+      // Reencaixa os tokens no grid novo sem deixar dois no mesmo espaço
+      const prontos = [];
+      Object.values(RPG.state.tokens).forEach((t) => {
+        const pos = posicaoLivre(t.x, t.y, escalaToken(t), prontos);
+        prontos.push(t);
+        if (pos.x === t.x && pos.y === t.y) return;
+        Object.assign(t, pos);
+        if (RPG.net) RPG.net.enviarParaTodos({ tipo: 'TOKEN_MOVE', id: t.id, x: t.x, y: t.y });
+      });
+    }
+    RPG.saveLocal();
+    desenhar();
+  }
+
+  // Ao trocar de mapa, volta o tipo usado nele da última vez
+  function aplicarGridDoMapa() {
+    if (!RPG.state.souMestre) return;
+    definirTipoGrid(lerGridsPorMapa()[chaveMapaAtual()] || 'quadrado', false);
+  }
+
+  // ===== GALERIA DE IMAGENS PRONTAS PARA TOKENS =====
+  function fecharGaleriaTokens() {
+    document.getElementById('token-gallery-modal').classList.add('hidden');
+  }
+
+  function abrirGaleriaTokens() {
+    const t = RPG.state.tokens[tokenSelId];
+    if (!t) return;
+    const esc = RPG.esc;
+    document.getElementById('token-gallery-title').textContent = `🎭 Imagem para ${t.nome}`;
+    const corpo = document.getElementById('token-gallery-body');
+    corpo.innerHTML = RPG.DATA.TOKEN_IMAGES.map((g) => `
+      <div class="maps-section-header"><strong>${esc(g.grupo)}</strong></div>
+      <div class="token-gallery-grid">
+        ${g.itens.map((i) => {
+          const src = RPG.tokenImages.caminho(i.id);
+          return `<button type="button" class="token-gallery-item${t.avatarUrl === src && !t.imgHash ? ' ativo' : ''}" data-token-image="${esc(src)}">
+            <img src="${esc(src)}" alt="" loading="lazy" /><span>${esc(i.nome)}</span>
+          </button>`;
+        }).join('')}
+      </div>`).join('');
+    corpo.querySelectorAll('[data-token-image]').forEach((btn) => {
+      btn.onclick = () => {
+        const alvo = RPG.state.tokens[tokenSelId];
+        if (alvo) aplicarUrlDeImagem(alvo, btn.dataset.tokenImage);
+        fecharGaleriaTokens();
+      };
+    });
+    document.getElementById('token-gallery-modal').classList.remove('hidden');
   }
 
   function invocarTokens(lista) {
@@ -2004,6 +2117,9 @@ window.RPG.vtt = (function () {
     substituirMeusMapas,
     getGridConfig,
     setGridConfig,
+    aplicarTipoGrid,
+    definirTipoGrid,
+    prepararGridDoMapa,
     abrirHandout,
     invocarTokens,
     criarOuAtualizarTokenDaFicha,

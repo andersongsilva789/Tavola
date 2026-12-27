@@ -3,6 +3,9 @@ window.RPG = window.RPG || {};
 window.RPG.monsters = (function () {
   const API_BASE = 'https://api.open5e.com/v2/creatures/';
   const CACHE_BUSCA = new Map();
+  const LIMITE_BUSCA = 50;
+  const DOCS_2024 = 'srd-2024';
+  const DOCS_TODOS = 'srd-2024,srd-2014';
 
   let abaAtual = 'buscar'; // 'buscar' | 'salvos'
   let termoBusca = '';
@@ -11,6 +14,8 @@ window.RPG.monsters = (function () {
   let rolagemSecreta = false;
   let carregando = false;
   let erroBusca = '';
+  let avisoBusca = '';
+  let buscaSeq = 0;
   let resultados = [];
   let jaBuscou = false;
   let feedbackMsg = '';
@@ -260,65 +265,120 @@ window.RPG.monsters = (function () {
   function filtrarLocalmente(lista) {
     const faixa = FAIXAS_ND[filtroNd];
     const q = termoBusca.trim().toLowerCase();
+    const termos = termosParaBusca(termoBusca);
     return lista.filter((m) => {
-      const okTxt = !q || m.nome.toLowerCase().includes(q) || m.tipoPt.toLowerCase().includes(q);
+      const okTxt = !q || termos.some((t) => m.nome.toLowerCase().includes(t)) || m.tipoPt.toLowerCase().includes(q);
       const okNd = !faixa || (m.ndDecimal >= faixa.min && m.ndDecimal <= faixa.max);
       return okTxt && okNd;
     });
   }
 
-  async function buscarNaApi() {
-    const docs = incluirSrd51 ? 'srd-2024,srd-2014,wotc-srd' : 'srd-2024';
+  const simplificar = (txt) => String(txt || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[-\s]+/g, ' ').trim();
+
+  // "Lobo" -> ['wolf']. Nome incompleto ("esque") traz tudo que começa assim. Sem tradução, usa o texto digitado.
+  function termosParaBusca(texto) {
+    const digitado = String(texto || '').trim();
+    const q = simplificar(digitado);
+    if (!q) return [];
+    const mapa = (RPG.DATA && RPG.DATA.MONSTROS_PT) || {};
+    if (Object.hasOwn(mapa, q)) return [mapa[q]];
+    const termos = q.length < 3 ? [] : Object.keys(mapa)
+      .filter((pt) => ` ${pt}`.includes(` ${q}`))
+      .map((pt) => mapa[pt]);
+    return [...new Set([...termos, digitado.toLowerCase()])].slice(0, 6);
+  }
+
+  // Nome igual primeiro, depois palavra que começa com o termo ("Giant Rat") e por fim o resto
+  function relevancia(nome, termos) {
+    const n = nome.toLowerCase();
+    if (!termos.length || termos.includes(n)) return 0;
+    return termos.some((t) => ` ${n}`.includes(` ${t}`)) ? 1 : 2;
+  }
+
+  function montarUrlBusca(termo, docs) {
     const params = new URLSearchParams();
     params.set('document__key__in', docs);
-    params.set('limit', '24');
-    params.set('ordering', 'challenge_rating_decimal,name');
-
-    if (termoBusca.trim()) params.set('search', termoBusca.trim());
+    params.set('limit', String(LIMITE_BUSCA));
+    params.set('ordering', 'challenge_rating');
+    // A Open5e ignora em silêncio parâmetros que não conhece ("search", por exemplo) e devolve a lista inteira
+    if (termo) params.set('name__icontains', termo);
     const faixa = FAIXAS_ND[filtroNd];
     if (faixa) {
-      params.set('challenge_rating_decimal__gte', String(faixa.min));
-      if (faixa.max < 99) params.set('challenge_rating_decimal__lte', String(faixa.max));
+      params.set('challenge_rating__gte', String(faixa.min));
+      if (faixa.max < 99) params.set('challenge_rating__lte', String(faixa.max));
     }
+    return `${API_BASE}?${params.toString()}`;
+  }
 
-    const url = `${API_BASE}?${params.toString()}`;
-    if (CACHE_BUSCA.has(url)) {
-      resultados = CACHE_BUSCA.get(url);
-      erroBusca = '';
-      jaBuscou = true;
-      render();
-      return;
-    }
+  async function consultarApi(url) {
+    if (CACHE_BUSCA.has(url)) return CACHE_BUSCA.get(url);
+    const resp = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    const lista = (Array.isArray(data.results) ? data.results : []).map(normalizarCriatura);
+    const pacote = { lista, total: Number(data.count) || lista.length };
+    CACHE_BUSCA.set(url, pacote);
+    return pacote;
+  }
 
+  async function consultarTermos(termos, docs) {
+    const pacotes = await Promise.all((termos.length ? termos : ['']).map((t) => consultarApi(montarUrlBusca(t, docs))));
+    const unicos = new Map();
+    pacotes.forEach((p) => p.lista.forEach((m) => unicos.set(m.id, m)));
+    // Confere de novo aqui: se a Open5e mudar os filtros, a lista inteira não volta a aparecer
+    const faixa = FAIXAS_ND[filtroNd];
+    const lista = [...unicos.values()].filter((m) => {
+      const okNome = !termos.length || termos.some((t) => m.nome.toLowerCase().includes(t));
+      return okNome && (!faixa || (m.ndDecimal >= faixa.min && m.ndDecimal <= faixa.max));
+    });
+    return { lista, cortou: pacotes.some((p) => p.total > p.lista.length) };
+  }
+
+  async function buscarNaApi() {
+    const seq = ++buscaSeq;
+    const termos = termosParaBusca(termoBusca);
     carregando = true;
     erroBusca = '';
+    avisoBusca = '';
     jaBuscou = true;
     render();
 
     try {
-      const resp = await fetch(url, { headers: { Accept: 'application/json' } });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const data = await resp.json();
-      const brutos = Array.isArray(data.results) ? data.results : [];
-      const normalizados = brutos.map(normalizarCriatura);
+      let res = await consultarTermos(termos, incluirSrd51 ? DOCS_TODOS : DOCS_2024);
+      let aviso = '';
+      if (!res.lista.length && termos.length && !incluirSrd51) {
+        res = await consultarTermos(termos, DOCS_TODOS);
+        if (res.lista.length) aviso = 'Não existe no SRD 2024. Mostrando a versão do SRD 5.1 (2014).';
+      }
+      if (seq !== buscaSeq) return; // uma busca mais nova já começou
 
-      // Se ambos SRDs estiverem ativos, prioriza SRD 2024 em caso de nomes duplicados
-      normalizados.sort((a, b) => {
+      let lista = res.lista;
+      // Termo traduzido só vale para palavra inteira: "rato" (rat) não deve trazer "Pirate"
+      const digitado = termoBusca.trim().toLowerCase();
+      if (termos.length && !termos.includes(digitado)) {
+        const boas = lista.filter((m) => relevancia(m.nome, termos) < 2);
+        if (boas.length) lista = boas;
+      }
+      lista.sort((a, b) => {
+        const r = relevancia(a.nome, termos) - relevancia(b.nome, termos);
+        if (r) return r;
         if (a.ndDecimal !== b.ndDecimal) return a.ndDecimal - b.ndDecimal;
+        // Se ambos SRDs estiverem ativos, prioriza SRD 2024 em caso de nomes duplicados
         const pA = a.docKey.includes('2024') ? 0 : 1;
         const pB = b.docKey.includes('2024') ? 0 : 1;
         return pA - pB || a.nome.localeCompare(b.nome);
       });
-
-      resultados = normalizados;
-      CACHE_BUSCA.set(url, normalizados);
+      resultados = lista;
+      if (res.cortou) aviso = `Mostrando os primeiros ${lista.length}. Escreva mais do nome ou escolha um ND para ver outros.`;
+      avisoBusca = aviso;
     } catch (err) {
+      if (seq !== buscaSeq) return;
       erroBusca = `Não foi possível consultar a Open5e (${err.message}). Você ainda pode usar seus monstros em Favoritos & Recentes.`;
       resultados = [];
-    } finally {
-      carregando = false;
-      render();
     }
+    carregando = false;
+    render();
   }
 
   function gerarNomesInvocacao(nomeBase, qtd) {
@@ -368,7 +428,8 @@ window.RPG.monsters = (function () {
         tipo: (a.danos && a.danos[0] && a.danos[0].tipo) || ''
       })),
       cor: monstro.cor,
-      escala: monstro.escala
+      escala: monstro.escala,
+      avatarUrl: RPG.tokenImages ? RPG.tokenImages.paraMonstro(monstro.nome) : ''
     }));
     const tokensCriados = (RPG.vtt && RPG.vtt.invocarTokens) ? RPG.vtt.invocarTokens(specs) : [];
 
@@ -531,7 +592,7 @@ window.RPG.monsters = (function () {
         </div>
 
         <div class="row">
-          <input id="mon-busca" class="flex1" value="${esc(termoBusca)}" placeholder="Nome em inglês (ex: Goblin, Owlbear, Dragon, Skeleton)...">
+          <input id="mon-busca" class="flex1" value="${esc(termoBusca)}" placeholder="Nome em português ou inglês (ex.: Lobo, Esqueleto, Owlbear)...">
           <select id="mon-nd">
             <option value="todos" ${filtroNd === 'todos' ? 'selected' : ''}>Todos os ND</option>
             <option value="0-1" ${filtroNd === '0-1' ? 'selected' : ''}>ND 0 – 1</option>
@@ -557,6 +618,8 @@ window.RPG.monsters = (function () {
 
         ${erroBusca && abaAtual === 'buscar' ? `<div class="monster-error">⚠️ ${esc(erroBusca)}</div>` : ''}
 
+        ${avisoBusca && !carregando && abaAtual === 'buscar' ? `<div class="meta-line">ℹ️ ${esc(avisoBusca)}</div>` : ''}
+
         <div id="mon-lista" class="grid-2">
           ${carregando
             ? '<div class="meta-line">⏳ Consultando API Open5e v2...</div>'
@@ -565,11 +628,11 @@ window.RPG.monsters = (function () {
               : abaAtual === 'salvos'
                 ? '<div class="meta-line">Nenhum monstro salvo ou recente corresponde aos filtros. Invocar ou favoritar um monstro salva automaticamente aqui para uso rápido/offline.</div>'
                 : jaBuscou
-                  ? '<div class="meta-line">Nenhum monstro encontrado. Tente outro termo em inglês (ex.: Goblin, Wolf, Ogre) ou marque "+SRD 5.1".</div>'
+                  ? '<div class="meta-line">Nenhum monstro encontrado. Confira o nome, tente em inglês (ex.: Wolf, Ogre) ou mude o filtro de ND.</div>'
                   : `<div class="meta-line" style="grid-column:1/-1;">
                       Digite um monstro ou clique em um atalho rápido:
                       <div class="row" style="margin-top:6px;">
-                        ${['Goblin', 'Skeleton', 'Wolf', 'Ogre', 'Owlbear', 'Dragon'].map((q) => `<button class="btn-sec btn-xs" data-mon-quick="${q}">${q}</button>`).join('')}
+                        ${['Goblin', 'Esqueleto', 'Lobo', 'Ogro', 'Urso-coruja', 'Dragão'].map((q) => `<button class="btn-sec btn-xs" data-mon-quick="${q}">${q}</button>`).join('')}
                       </div>
                     </div>`
           }
@@ -705,5 +768,5 @@ window.RPG.monsters = (function () {
     });
   }
 
-  return { render, buscarNaApi, invocarMonstro };
+  return { render, buscarNaApi, invocarMonstro, termosParaBusca, montarUrlBusca };
 })();
