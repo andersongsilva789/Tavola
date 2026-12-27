@@ -1,0 +1,144 @@
+name: Publicar versão (Windows + Android)
+
+# Compila o .exe e o APK e publica os dois em Releases.
+# Roda quando a versão muda no package.json. Se a versão já foi publicada, não faz nada.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'package.json'
+      - '.github/workflows/publicar-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publicar-release
+  cancel-in-progress: false
+
+jobs:
+  versao:
+    name: Conferir versão
+    runs-on: ubuntu-latest
+    outputs:
+      versao: ${{ steps.v.outputs.versao }}
+      publicar: ${{ steps.v.outputs.publicar }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSAO=$(node -p "require('./package.json').version")
+          echo "versao=$VERSAO" >> "$GITHUB_OUTPUT"
+          EXISTE=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq ".[] | select(.tag_name == \"v$VERSAO\") | .id")
+          if [ -n "$EXISTE" ]; then
+            echo "A versão $VERSAO já foi publicada."
+            echo "publicar=nao" >> "$GITHUB_OUTPUT"
+          else
+            echo "publicar=sim" >> "$GITHUB_OUTPUT"
+          fi
+
+  windows:
+    name: Compilar .exe (Windows)
+    needs: versao
+    if: needs.versao.outputs.publicar == 'sim'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci --no-audit --no-fund
+      - name: Testes das regras de jogo
+        run: npm test
+      - name: Gerar executável portátil
+        run: npm run build:win -- --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/Tavola-${{ needs.versao.outputs.versao }}-Portatil.exe
+          if-no-files-found: error
+          retention-days: 3
+
+  android:
+    name: Compilar APK (Android)
+    needs: versao
+    if: needs.versao.outputs.publicar == 'sim'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'gradle'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - name: Instalar dependências
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci --no-audit --no-fund
+      - run: npx cap sync android
+      - name: Compilar APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Dar nome ao APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk "Tavola-${{ needs.versao.outputs.versao }}-Android.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: Tavola-${{ needs.versao.outputs.versao }}-Android.apk
+          if-no-files-found: error
+          retention-days: 3
+
+  publicar:
+    name: Publicar em Releases
+    needs: [versao, windows, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: arquivos
+          merge-multiple: true
+      - name: Criar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSAO: ${{ needs.versao.outputs.versao }}
+        run: |
+          cat > notas.md <<FIM
+          ## Qual arquivo baixar?
+
+          | Seu aparelho | Arquivo |
+          |---|---|
+          | **Windows** (64 bits) | \`Tavola-$VERSAO-Portatil.exe\` |
+          | **Android** 8 ou mais novo | \`Tavola-$VERSAO-Android.apk\` |
+
+          Os arquivos *Source code* são só para programadores.
+
+          **Windows:** baixe e dê dois cliques. Não precisa instalar nada.
+          **Android:** baixe pelo celular, toque no arquivo e permita a instalação.
+
+          📖 [Tutorial completo: baixar, abrir e usar](https://github.com/$GITHUB_REPOSITORY#-baixar-e-usar)
+          📝 [O que mudou](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/O-QUE-FOI-FEITO.txt)
+
+          > Todos do grupo devem usar a mesma versão.
+          FIM
+          gh release create "v$VERSAO" arquivos/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Távola $VERSAO" \
+            --notes-file notas.md \
+            --latest
