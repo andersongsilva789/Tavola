@@ -81,6 +81,7 @@ window.RPG.state = {
   playerLevels: {}, // Mapa { [peerId]: { nivel, nomePersonagem, classeId, pendingTarget } } para o painel do Mestre
   mapaDataUrl: null,
   mapaPresetId: null,
+  gridTipo: 'quadrado', // 'quadrado' | 'hexagonal'
   fogEnabled: false,
   fogRevealed: [],
   templates: [],
@@ -158,6 +159,7 @@ window.RPG.salvarMesaLocal = function () {
     });
     localStorage.setItem('rpg_mapa_preset', RPG.state.mapaPresetId || '');
     localStorage.setItem('rpg_mesa_estado', JSON.stringify({
+      gridTipo: RPG.state.gridTipo,
       fogEnabled: !!RPG.state.fogEnabled,
       fogRevealed: RPG.state.fogRevealed || [],
       templates: RPG.state.templates || [],
@@ -192,6 +194,7 @@ window.RPG.carregarMesaLocal = function () {
     }
     RPG.state.mapaPresetId = localStorage.getItem('rpg_mapa_preset') || null;
     const me = JSON.parse(localStorage.getItem('rpg_mesa_estado') || '{}') || {};
+    RPG.state.gridTipo = me.gridTipo === 'hexagonal' ? 'hexagonal' : 'quadrado';
     RPG.state.fogEnabled = !!me.fogEnabled;
     RPG.state.fogRevealed = Array.isArray(me.fogRevealed) ? me.fogRevealed : [];
     RPG.state.templates = Array.isArray(me.templates) ? me.templates : [];
