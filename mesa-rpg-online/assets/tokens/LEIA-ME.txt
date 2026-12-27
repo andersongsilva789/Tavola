@@ -1,0 +1,6 @@
+Imagens prontas para os tokens (botão "Galeria" no painel do token).
+Desenhos originais do Távola, livres para usar e modificar.
+
+Para incluir uma imagem nova:
+1. Coloque aqui um arquivo quadrado .svg, .png ou .webp, com nome simples e sem acento (ex.: troll.svg).
+2. Acrescente a imagem na lista de data/token-images.js.
