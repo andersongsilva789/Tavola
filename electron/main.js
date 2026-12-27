@@ -19,7 +19,7 @@ const {
 app.setPath('userData', path.join(app.getPath('appData'), 'mesa-rpg-online-p2p'));
 
 const ESQUEMA = 'mesa';
-const APP_BUILD = '2.3.1';
+const APP_BUILD = '2.4.0';
 let pendingScreenChoice = null; // { sourceId, includeAudio }
 const WEB_ROOT = path.resolve(__dirname, '..', 'mesa-rpg-online');
 

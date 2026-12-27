@@ -73,7 +73,7 @@ window.RPG.backup = (function () {
   async function gerarPayloadCampanha(incluirMidia = true) {
     const gridCfg = RPG.vtt && RPG.vtt.getGridConfig
       ? RPG.vtt.getGridConfig()
-      : { mostrarGrid: true, grudarGrid: true };
+      : { mostrarGrid: true, grudarGrid: true, gridTipo: 'quadrado' };
 
     const tokensLimpos = {};
     Object.entries(RPG.state.tokens || {}).forEach(([id, t]) => {
@@ -112,6 +112,7 @@ window.RPG.backup = (function () {
           mapaNome: obterNomeMapaAtual(),
           mostrarGrid: !!gridCfg.mostrarGrid,
           grudarGrid: !!gridCfg.grudarGrid,
+          gridTipo: gridCfg.gridTipo,
           fogEnabled: !!RPG.state.fogEnabled,
           fogRevealed: clonarSeguro(RPG.state.fogRevealed || []),
           battleMode: !!RPG.state.battleMode,
@@ -363,6 +364,8 @@ window.RPG.backup = (function () {
 
     // 4. Mapa ativo (preset, imagem custom ou limpo)
     if (RPG.vtt) {
+      // O tipo de grid entra antes do mapa: assim os tokens ficam exatamente onde estavam no backup
+      RPG.vtt.prepararGridDoMapa(vtt.mapaPresetId || (vtt.mapaDataUrl ? 'imagem' : 'sem_mapa'), vtt.gridTipo);
       if (vtt.mapaPresetId && RPG.vtt.carregarMapaPreset(vtt.mapaPresetId)) {
         // carregado
       } else if (vtt.mapaDataUrl) {

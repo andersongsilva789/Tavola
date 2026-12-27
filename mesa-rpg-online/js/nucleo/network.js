@@ -576,6 +576,7 @@ window.RPG.net = (function () {
       iniciativaRodada: RPG.state.iniciativaRodada || 1,
       battleMode: !!RPG.state.battleMode,
       mapaPresetId: RPG.state.mapaPresetId || null,
+      gridTipo: RPG.state.gridTipo,
       temMapaCustom
     });
     if (temMapaCustom) enviarImagemEmChunks('mapa', RPG.state.mapaDataUrl, '', conn);
@@ -1132,6 +1133,7 @@ window.RPG.net = (function () {
         RPG.state.battleMode = !!pacote.battleMode;
         document.getElementById('chk-fog').checked = RPG.state.fogEnabled;
         if (RPG.vtt) {
+          RPG.vtt.aplicarTipoGrid(pacote.gridTipo);
           if (pacote.mapaPresetId) RPG.vtt.carregarMapaPreset(pacote.mapaPresetId);
           else if (!pacote.temMapaCustom) RPG.vtt.limparMapa();
           else RPG.vtt.desenhar();
@@ -1328,6 +1330,10 @@ window.RPG.net = (function () {
         } else if (RPG.conditions) {
           RPG.conditions.receberDoHost(pacote);
         }
+        break;
+
+      case 'GRID_TIPO':
+        if (!RPG.state.souMestre && RPG.vtt) RPG.vtt.aplicarTipoGrid(pacote.gridTipo);
         break;
 
       case 'FOG_UPDATE':

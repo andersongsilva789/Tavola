@@ -13,7 +13,7 @@
     <!-- ÁREA PRINCIPAL (ESQUERDA / CENTRO) -->
     <main class="main-area">
       <nav class="top-tabs">
-        <div class="brand">🐉 Távola <span class="version-pill" title="v2.3: grupos com voz e várias transmissões de tela, com Modo RPG que liga e desliga">v2.3</span></div>
+        <div class="brand">🐉 Távola <span class="version-pill" title="v2.4: grid hexagonal, galeria de imagens para tokens e busca de monstros em português">v2.4</span></div>
         <button class="tab-btn active" data-tab="vtt">🗺️ Tabuleiro</button>
         <button class="tab-btn" data-tab="sheet">📜 Ficha 2024</button>
         <button class="tab-btn" data-tab="compendium">📚 Compêndio</button>
@@ -56,6 +56,10 @@
           <div class="sep"></div>
 
           <label class="chk"><input id="chk-grid" type="checkbox" checked /> Grid</label>
+          <select id="sel-grid-tipo" title="Formato do grid deste mapa: hexagonal para área aberta, quadrado para dungeon" aria-label="Formato do grid">
+            <option value="quadrado">⬜ Quadrado</option>
+            <option value="hexagonal">⬡ Hexagonal</option>
+          </select>
           <label class="chk"><input id="chk-snap" type="checkbox" checked /> Grudar</label>
           <label id="chk-fog-wrap" class="chk"><input id="chk-fog" type="checkbox" /> Névoa</label>
           <button id="btn-fog-reset" class="btn-sec" title="Cobrir todo o mapa com névoa">🌑</button>
@@ -107,7 +111,7 @@
           <div id="vtt-area-menu" class="vtt-area-menu hidden" role="menu" aria-label="Medidores de Área de Magia">
             <div class="area-menu-header">
               <strong>📐 Áreas de Magia</strong>
-              <span class="muted" style="font-size:0.72rem;">1 quad = 1,5m</span>
+              <span class="muted" style="font-size:0.72rem;">1 espaço = 1,5m</span>
             </div>
             <div class="area-color-row" role="group" aria-label="Cor da área">
               <span class="muted" style="font-size:0.74rem;">Cor:</span>
@@ -170,6 +174,7 @@
             </span>
             <button id="btn-token-acao" class="btn-amber hidden" title="Solicitar ação, magia ou ataque com este personagem">⚔️ Ação</button>
             <button id="btn-token-condicoes" class="btn-sec" title="Gerenciar condições visuais (Envenenado, Caído, Concentrando...)">✨ Condições</button>
+            <button id="btn-token-galeria" class="btn-green" title="Escolher uma imagem pronta (elfo, goblin, lobo...)">🎭 Galeria</button>
             <button id="btn-token-img" class="btn-sec" title="Imagem do personagem (PNG, JPG ou WebP)">🖼️ Imagem</button>
             <input id="input-token-img" type="file" accept="image/png,image/jpeg,image/webp" hidden />
             <button id="btn-token-dicebear" class="btn-sec" title="Gerar retrato automático (DiceBear)">🎲 Retrato</button>
@@ -432,6 +437,17 @@
         </div>
         <div id="my-maps-grid" class="maps-grid"></div>
       </div>
+    </div>
+  </div>
+
+  <!-- GALERIA DE IMAGENS PRONTAS PARA TOKENS -->
+  <div id="token-gallery-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="token-gallery-title">
+    <div class="modal-content maps-modal-content">
+      <div class="row between" style="margin-bottom: 12px;">
+        <strong id="token-gallery-title">🎭 Imagens para o token</strong>
+        <button id="btn-fechar-token-gallery" type="button" class="btn-red">✖ Fechar</button>
+      </div>
+      <div id="token-gallery-body" class="maps-modal-body"></div>
     </div>
   </div>
 
@@ -808,7 +824,7 @@
         <div class="launcher-brand">
           <span class="launcher-logo">🐉</span>
           <div>
-            <h1>Távola <span class="version-pill">v2.3</span></h1>
+            <h1>Távola <span class="version-pill">v2.4</span></h1>
             <p class="launcher-sub">Sua mesa, sua voz, sua aventura.</p>
           </div>
         </div>
@@ -1119,6 +1135,8 @@
   <script src="data/gm-tables.js"></script>
   <script src="data/preset-maps.js"></script>
   <script src="data/conditions.js"></script>
+  <script src="data/token-images.js"></script>
+  <script src="data/monstros-pt.js"></script>
   <script src="data/npc-generator.js"></script>
 
   <!-- MÓDULOS DA APLICAÇÃO -->
@@ -1130,6 +1148,7 @@
   <script src="js/grupo/screenshare.js"></script>
   <script src="js/grupo/watch-youtube.js"></script>
   <script src="js/interface/launcher.js"></script>
+  <script src="js/rpg/grid.js"></script>
   <script src="js/rpg/permissions.js"></script>
   <script src="js/nucleo/network.js"></script>
   <script src="js/grupo/audio.js"></script>
