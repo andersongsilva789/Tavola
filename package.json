@@ -1,6 +1,6 @@
 {
   "name": "mesa-rpg-online-p2p",
-  "version": "2.3.1",
+  "version": "2.4.0",
   "description": "Távola: grupos com voz e telas, e mesa de RPG P2P — VTT, Ficha D&D 2024, Compêndio, Bestiário Open5e, Voz WebRTC e Trilha Sonora sincronizada",
   "main": "electron/main.js",
   "private": true,

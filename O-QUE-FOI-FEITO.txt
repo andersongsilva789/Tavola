@@ -1,10 +1,21 @@
-TÁVOLA - VERSÃO 2.3.1
+TÁVOLA - VERSÃO 2.4.0
 O que foi feito (dezembro de 2026)
 
 IMPORTANTE
-- Abra: dist\Tavola-2.3.1-Portatil.exe
-- Todos do grupo precisam usar a versão 2.3.0 ou 2.3.1. As anteriores não conversam direito com a nova.
+- Abra: dist\Tavola-2.4.0-Portatil.exe
+- Todos do grupo precisam usar a versão 2.4.0. Quem estiver em uma anterior não vê os hexágonos nem as imagens da galeria.
 - Seus perfis, grupos, fichas e mapas salvos continuam no mesmo lugar.
+
+
+NOVIDADES DA 2.4.0
+- Grid hexagonal: o Mestre escolhe Quadrado ou Hexagonal na barra do tabuleiro. Cada mapa lembra a escolha, e todos
+  veem igual. Os tokens encaixam nos hexágonos, e a régua conta os espaços do caminho.
+- Galeria de imagens para tokens: 43 desenhos prontos (povos, aventureiros, pessoas, monstros e animais), sem internet.
+  Clique no token e em "Galeria". Monstros invocados já chegam com a imagem, quando existe uma para eles.
+- Busca de monstros corrigida: antes mostrava a lista inteira. Agora também aceita nomes em português (lobo, esqueleto).
+- O filtro de ND dos monstros também não funcionava e foi corrigido.
+- D100 corrigido: rolava um dado a mais e somava esse dado no resultado.
+- Obrigado a quem testou o app e apontou os problemas!
 
 
 NOVIDADES DA 2.3.1
@@ -93,7 +104,7 @@ Mesa
 
 5. O QUE FOI TESTADO
 
-- 12 testes automáticos das regras de jogo.
+- 18 testes automáticos das regras de jogo, do grid, da busca e das imagens.
 - Três participantes conectados neste PC: voz, senha, chat, duas telas ao mesmo tempo, troca de canal,
   queda e volta do dono, Modo RPG, combate, ficha, névoa e iniciativa.
 - O programa empacotado, com duas janelas: captura da tela real (com e sem som), voz, YouTube e dado 3D.

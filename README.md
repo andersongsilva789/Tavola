@@ -1,6 +1,6 @@
 # 🐉 Távola
 
-**Versão:** `2.3.1` — o que mudou está em [`O-QUE-FOI-FEITO.txt`](O-QUE-FOI-FEITO.txt)
+**Versão:** `2.4.0` — o que mudou está em [`O-QUE-FOI-FEITO.txt`](O-QUE-FOI-FEITO.txt)
 
 Aplicativo modular de mesa virtual (VTT) para D&D 5e / 2024 e **Modo Discord (Grupos, Canais de Texto/Voz, Transmissão de Tela e YouTube Watch Together)** com comunicação **100% P2P (WebRTC / PeerJS)** sem servidor pago, pronto para rodar como **aplicativo desktop portátil no Windows (Electron)** ou diretamente no **navegador**.
 
@@ -38,6 +38,9 @@ Os arquivos *Source code* são só para programadores.
 ### 🎲 Jogar RPG
 1. Quem criou o grupo clica em **Ativar Modo RPG**.
 2. Os outros clicam em **Entrar na mesa**. A chamada continua normalmente.
+3. **Imagem no token:** clique no token e depois em **🎭 Galeria** (elfo, anão, goblin, lobo e outras).
+4. **Hexágonos:** na barra do tabuleiro, o Mestre troca **⬜ Quadrado** por **⬡ Hexagonal**. Cada mapa lembra a sua escolha.
+5. **Monstros:** no **Escudo do Mestre**, busque em português ou inglês (precisa de internet).
 
 ### 🆘 Problemas comuns
 
@@ -55,14 +58,14 @@ Os arquivos *Source code* são só para programadores.
 - **🚀 Tela Inicial (Launcher) & Perfil Local Seguro:** Escolha entre **👑 Mestre**, **🛡️ Jogador** ou **🎧 Modo Discord** ao abrir. Perfil local (nome, `@usuário`, avatar e PIN opcional) e grupos salvos com criptografia local (`safeStorage` do Electron / Web Crypto `AES-GCM`) e senhas protegidas por **PBKDF2-SHA256 (120.000 iterações)** + desafio com `nonce` (sem trafegar senhas em texto puro no P2P).
 - **🎧 Grupos (Modo Discord), a tela principal:** Grupos com código (`RPG-XXXX`), senha opcional, canais de texto com histórico salvo, canais de voz isolados, **várias transmissões de tela ao mesmo tempo** (720p 30fps, 720p 60fps e 1080p 60fps, com som do computador opcional) e **YouTube sincronizado** por canal. Quem não tem microfone entra só ouvindo.
 - **🎲 Modo RPG dentro do grupo:** Quem criou o grupo clica em **Ativar Modo RPG** quando quiser jogar. A mesa abre para todos, e a chamada e as telas continuam.
-- **🗺️ Tabuleiro Virtual (VTT):** Galeria com 5 terrenos dark fantasy 100% offline + biblioteca local **"Meus Mapas"** (IndexedDB), pan/zoom, grid (`1 quadrado = 1,5m`), tokens arrastáveis com retratos comprimidos em chunks de 16KB (ou DiceBear), barra de HP, escala por tamanho (`1x1` até `4x4`), régua de distância, **Medidores de Área de Magia** (Cone, Esfera, Cubo e Linha), **Ping no Mapa** (`Alt+Clique` ou clique longo), Névoa de Guerra e Handouts sincronizados.
+- **🗺️ Tabuleiro Virtual (VTT):** Galeria com 5 terrenos dark fantasy 100% offline + biblioteca local **"Meus Mapas"** (IndexedDB), pan/zoom, **grid quadrado ou hexagonal** (`1 espaço = 1,5m`, lembrado em cada mapa), tokens arrastáveis com **galeria de 43 imagens prontas** ou retratos comprimidos em chunks de 16KB (ou DiceBear), barra de HP, escala por tamanho (`1x1` até `4x4`), régua de distância, **Medidores de Área de Magia** (Cone, Esfera, Cubo e Linha), **Ping no Mapa** (`Alt+Clique` ou clique longo), Névoa de Guerra e Handouts sincronizados.
 - **✨ Condições Visuais & Combate Tático:** 14 condições de D&D 5e/2024 com ícones nos tokens e na faixa de Iniciativa, efeito de Invisibilidade e tooltip de regras; **Faixa de Iniciativa** recolhível no topo do VTT com anel pulsante no turno ativo e alerta sonoro `"É o seu turno!"`; **Barra de Ações de Combate** para iniciantes com economia do turno integrada ao **Modo Batalha** (preview fantasma e fila de aprovação do Mestre).
 - **🎲 Dados 3D Offline Sincronizados:** Overlay transparente (`@3d-dice/dice-box` embutido offline em `assets/dice-box/`) com física primeiro → resultado idêntico no chat/P2P, fallback 2D/CSS, destaque para 20 Natural / 1 Natural, sigilo para `/gm` e toggle **🎲 3D: ON/OFF**.
 - **🔊 Canal de Voz P2P & Configurações de Áudio (⚙️):** Voz estilo Discord via WebRTC com **Voz Aberta ou Push-to-Talk** (atalho configurável de teclado ou botões extras do mouse), seleção ao vivo de **Entrada (Microfone via `replaceTrack`)** e **Saída (Fone/Alto-falante via `setSinkId`)**, **volume individual por participante de 0% a 200%** (`GainNode`), indicador de **latência (`ms`)** via heartbeat e **reconexão automática com backoff**.
 - **🎵 Trilha Sonora P2P:** Sincronizada por timestamp usando **YouTube IFrame Player API** (com playlist local) ou **Áudio Local** (MP3/OGG/WAV enviado em chunks de 16KB em faixa Web Audio separada da voz), com **controle de volume individual para cada jogador**.
 - **📜 Ficha D&D 2024 & Assistentes:** Atributos, salvaguardas, 18 perícias e ataques clicáveis, **Assistente de Criação** (com teste de 5 perguntas + distribuição guiada), **🎲 Ficha Aleatória**, **Level Up guiado** exclusivo do Mestre (com histórico de snapshots e campo de nível travado para jogadores) e **Exportar/Importar Ficha (`.json`)**.
 - **📚 Compêndio 100% Offline:** 344 magias e truques (0º ao 9º círculo) em cartões ilustrados, 440 habilidades de classe, 11 Raças/Espécies e 16 Classes (12 oficiais + 4 Homebrews) com busca instantânea e filtros.
-- **🛡️ Escudo do Mestre:** **Gerador de NPC Instantâneo** (100% offline, segredos privados do Mestre, invocação direta no VTT/Iniciativa e lista "NPCs Salvos"), **Bestiário Open5e v2 (SRD 2024 + SRD 5.1)**, Controle de Nível da Mesa, **Backup & Restauração da Campanha (`.json`)** completo ou leve, geradores do Guia do Mestre e Caderno de Campanha.
+- **🛡️ Escudo do Mestre:** **Gerador de NPC Instantâneo** (100% offline, segredos privados do Mestre, invocação direta no VTT/Iniciativa e lista "NPCs Salvos"), **Bestiário Open5e v2 (SRD 2024 + SRD 5.1)** com busca em português ou inglês, Controle de Nível da Mesa, **Backup & Restauração da Campanha (`.json`)** completo ou leve, geradores do Guia do Mestre e Caderno de Campanha.
 - **❓ Tutorial Interativo:** Onboarding guiado em 5 etapas na primeira abertura (revisável a qualquer momento pelo botão `?`).
 
 ---
@@ -100,7 +103,7 @@ npm run build:win
 
 Ao terminar, o executável portátil será gerado em:
 ```text
-dist\Tavola-2.3.1-Portatil.exe
+dist\Tavola-2.4.0-Portatil.exe
 ```
 
 > **Dica:** Você pode encaminhar **apenas esse arquivo `.exe`** para seus jogadores no Windows — eles **não** precisarão instalar Node.js nem configurar nada, basta dar dois cliques no `.exe`!
@@ -173,7 +176,7 @@ npm test
 ## Estrutura de pastas
 ```text
 ├── README.md                  # Este guia
-├── O-QUE-FOI-FEITO.txt        # Mudanças da versão 2.3.1
+├── O-QUE-FOI-FEITO.txt        # Mudanças da versão 2.4.0
 ├── package.json               # Versão e comandos (start, test, build:win)
 ├── electron/                  # Janela do Windows, captura de tela e ícone
 ├── android/                   # Projeto Android (Capacitor)
@@ -183,7 +186,7 @@ npm test
 └── mesa-rpg-online/           # O aplicativo
     ├── index.html
     ├── css/styles.css
-    ├── assets/                # Cartões de magia e dados 3D offline
+    ├── assets/                # Cartões de magia, imagens dos tokens e dados 3D offline
     ├── data/                  # Raças, classes, magias, mapas, condições e NPCs
     └── js/
         ├── nucleo/            # Estado, segurança, perfil, rede P2P e inicialização
