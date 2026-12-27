@@ -4,6 +4,53 @@
 
 Aplicativo modular de mesa virtual (VTT) para D&D 5e / 2024 e **Modo Discord (Grupos, Canais de Texto/Voz, Transmissão de Tela e YouTube Watch Together)** com comunicação **100% P2P (WebRTC / PeerJS)** sem servidor pago, pronto para rodar como **aplicativo desktop portátil no Windows (Electron)** ou diretamente no **navegador**.
 
+## 📥 Baixar e usar
+
+### 👉 [Baixar a versão mais recente](https://github.com/andersongsilva789/Tavola/releases/latest)
+
+Na página que abrir, vá até **Assets** e escolha o arquivo do seu aparelho:
+
+| Seu aparelho | Arquivo |
+|---|---|
+| 💻 Windows 10 ou 11 (64 bits) | `Tavola-…-Portatil.exe` |
+| 📱 Android 8 ou mais novo | `Tavola-…-Android.apk` |
+
+Os arquivos *Source code* são só para programadores.
+
+### 💻 No Windows
+1. Baixe o `.exe` e guarde em uma pasta fácil de achar. Não há instalação.
+2. Dê **dois cliques** no arquivo. A primeira abertura pode demorar alguns segundos.
+3. Se aparecer **"O Windows protegeu o computador"**, clique em **Mais informações** e depois em **Executar assim mesmo**. O aviso aparece porque o app não tem assinatura digital paga. Só faça isso com o arquivo baixado desta página.
+
+### 📱 No Android
+1. Abra esta página **pelo celular** e baixe o `.apk`.
+2. Toque no arquivo baixado. Se o Android pedir, permita **instalar apps desta fonte**.
+3. Toque em **Instalar** e abra o Távola.
+
+> **Para atualizar no Android:** talvez seja preciso desinstalar a versão antiga, e isso apaga os dados salvos no celular. Antes, exporte sua ficha pelo app.
+
+### 🎧 Primeira conversa com os amigos
+1. Crie seu **perfil** (nome e avatar). O PIN é opcional.
+2. **Uma pessoa** clica em **Criar grupo** e depois em **Copiar convite**, e manda o código para os amigos.
+3. **Os outros** colam o código em **Código do convite** e clicam em **Entrar**.
+4. Todos clicam em **Entrar na voz** e permitem o uso do **microfone**.
+
+### 🎲 Jogar RPG
+1. Quem criou o grupo clica em **Ativar Modo RPG**.
+2. Os outros clicam em **Entrar na mesa**. A chamada continua normalmente.
+
+### 🆘 Problemas comuns
+
+| Problema | O que fazer |
+|---|---|
+| Não consigo entrar no grupo | O app de quem criou o grupo precisa estar **aberto**. Confira também o código e a senha. |
+| A conexão falha ou some gente | Todos precisam estar na **mesma versão** do app. |
+| Ninguém me ouve | No Windows: **Configurações → Privacidade e segurança → Microfone** e libere os aplicativos da área de trabalho. No Android: permita o microfone nas configurações do app. |
+| A transmissão de tela trava | Use a qualidade **720p 30fps**. |
+| Eco durante a transmissão | Desligue **Transmitir também o som do computador**. |
+
+---
+
 ## Recursos incluídos
 - **🚀 Tela Inicial (Launcher) & Perfil Local Seguro:** Escolha entre **👑 Mestre**, **🛡️ Jogador** ou **🎧 Modo Discord** ao abrir. Perfil local (nome, `@usuário`, avatar e PIN opcional) e grupos salvos com criptografia local (`safeStorage` do Electron / Web Crypto `AES-GCM`) e senhas protegidas por **PBKDF2-SHA256 (120.000 iterações)** + desafio com `nonce` (sem trafegar senhas em texto puro no P2P).
 - **🎧 Grupos (Modo Discord), a tela principal:** Grupos com código (`RPG-XXXX`), senha opcional, canais de texto com histórico salvo, canais de voz isolados, **várias transmissões de tela ao mesmo tempo** (720p 30fps, 720p 60fps e 1080p 60fps, com som do computador opcional) e **YouTube sincronizado** por canal. Quem não tem microfone entra só ouvindo.
@@ -20,7 +67,7 @@ Aplicativo modular de mesa virtual (VTT) para D&D 5e / 2024 e **Modo Discord (Gr
 
 ---
 
-## Como instalar e rodar no Windows (App Desktop Electron)
+## Para programadores: rodar o código no Windows (Electron)
 
 ### 1. Pré-requisito
 Instale o **Node.js LTS** (versão 18 ou superior):
@@ -66,15 +113,12 @@ dist\Tavola-2.3.1-Portatil.exe
 
 ---
 
-## Como baixar e instalar no Android (APK via GitHub Actions)
+## Para programadores: publicar uma versão nova
 
-Este repositório possui um workflow automático em `.github/workflows/build-android-apk.yml` que compila o aplicativo Android via **Capacitor** na nuvem a cada `push` na branch `main` (ou execução manual).
+1. Mude a versão em `package.json` e em `android/app/build.gradle` (`versionName` e `versionCode`).
+2. Envie para a branch `main`.
 
-1. Abra a aba **Actions** do repositório no GitHub.
-2. Clique na execução mais recente do workflow **"Build Android APK (Capacitor)"** (ou clique em **Run workflow** para disparar manualmente).
-3. Na seção **Artifacts**, baixe o pacote **`Tavola-Android-debug`**.
-4. Extraia o arquivo `app-debug.apk`, transfira para o celular Android e instale (permitindo instalação de fontes desconhecidas se solicitado).
-5. Ao abrir o app e entrar no Canal de Voz P2P, conceda a permissão de **Microfone** (`RECORD_AUDIO`).
+O workflow `.github/workflows/publicar-release.yml` compila o `.exe` e o APK e publica os dois em [Releases](https://github.com/andersongsilva789/Tavola/releases). O `build-android-apk.yml` gera um APK de teste a cada envio, na aba **Actions**.
 
 > **Nota para celulares Android:** O layout adapta automaticamente para tela estreita (com barras de navegação inferiores no Modo RPG e no Modo Discord, botão grande **"🎙️ Segurar para Falar"** no Push-to-Talk e gestos de toque no Tabuleiro VTT). A transmissão de tela fica disponível para quem está no PC, mas jogadores no Android podem **assistir** às transmissões normalmente.
 
